@@ -56,13 +56,13 @@ object ExpenseParser {
         // "Rahul Sharma paid you ₹500"
         Regex("""^([A-Za-z0-9&._' -]+?)\s+paid\s+you\b""", RegexOption.IGNORE_CASE),
         // "to VPA airtelprepaid@paytm", "to Swiggy via Google Pay"
-        Regex("""\b(?:to|from)\s+(?:vpa\s+|upi/)?([A-Za-z0-9@&._' -]+?)(?:\s+(?:via|on|for|using|ref|upi|avl|with|info|a/c|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:to|from)\s+(?:vpa\s+|upi/)?([A-Za-z0-9@&._' -]+?)(?:\s+(?:(?:via|on|for|using|ref|upi|avl|with|info|a/c|after)\b|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
         // "at MYNTRA DESIGNS on 24-12-26"
-        Regex("""\bat\s+([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|for|using|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
+        Regex("""\bat\s+([A-Za-z0-9@&._' -]+?)(?:\s+(?:(?:on|via|ref|for|using|after)\b|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
         // "for UPI/zomato@okaxis"
-        Regex("""\bfor\s+(?:vpa\s+|upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|avl|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
+        Regex("""\bfor\s+(?:vpa\s+|upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:(?:on|via|ref|avl|after)\b|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
         // "by UPI/RAHUL SHARMA"
-        Regex("""\bby\s+(?:upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|avl|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE)
+        Regex("""\bby\s+(?:upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:(?:on|via|ref|avl|after)\b|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE)
     )
 
     private const val MAX_AMOUNT_PAISE = 1_000_000_000L // ₹1,00,00,000.00

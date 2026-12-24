@@ -103,7 +103,8 @@ class ExpenseParserTest {
 
         val movie = ExpenseParser.parse("Paid ₹350 to Movie Tickets Online", defaultRules, "GPay")
         assertNotNull(movie)
-        assertEquals(ExpenseCategory.OTHER, movie!!.category)
+        assertEquals("Movie Tickets Online", movie!!.merchant)
+        assertEquals(ExpenseCategory.OTHER, movie.category)
 
         val viBill = ExpenseParser.parse("Paid ₹299 to Vi Prepaid", defaultRules, "GPay")
         assertNotNull(viBill)
