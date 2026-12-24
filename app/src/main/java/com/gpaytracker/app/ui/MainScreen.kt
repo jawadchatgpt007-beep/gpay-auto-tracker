@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -1170,6 +1171,39 @@ private fun SettingsTab(
             }
         }
 
+        // Updates
+        item {
+            val context = LocalContext.current
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Updates",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Open the latest GitHub release to download newer APKs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { openLatestRelease(context) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Check for updates")
+                    }
+                }
+            }
+        }
+
         item {
             Text(
                 text = "GPay Auto Tracker v1.1.0 · Private & offline",
@@ -1519,6 +1553,20 @@ private fun openNotificationSettings(context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     context.startActivity(intent)
+}
+
+private fun openLatestRelease(context: Context) {
+    val intent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("https://github.com/jawadchatgpt007-beep/gpay-auto-tracker/releases/latest")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+    }
 }
 
 private fun shareCsvExport(context: Context, db: ExpenseDatabase) {
