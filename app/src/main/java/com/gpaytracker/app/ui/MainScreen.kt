@@ -264,7 +264,7 @@ fun MainScreen(
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Outlined.Rule, contentDescription = "Rules") },
+                    icon = { Icon(Icons.AutoMirrored.Outlined.Rule, contentDescription = "Rules") },
                     label = { Text("Rules") }
                 )
                 NavigationBarItem(
@@ -1141,6 +1141,8 @@ private fun SettingsTab(
     onToggleListenAll: (Boolean) -> Unit,
     captureAlertsEnabled: Boolean,
     onToggleCaptureAlerts: (Boolean) -> Unit,
+    quickAddShortcutEnabled: Boolean,
+    onToggleQuickAddShortcut: (Boolean) -> Unit,
     appLockEnabled: Boolean,
     onToggleAppLock: (Boolean) -> Unit,
     onExportCsv: () -> Unit,
@@ -1212,6 +1214,13 @@ private fun SettingsTab(
                         subtitle = "Pops up after each payment asking Food, Grocery, Dress, or more",
                         checked = captureAlertsEnabled,
                         onCheckedChange = onToggleCaptureAlerts
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    SettingSwitchRow(
+                        title = "Quick Add button (Lock Screen & Quick Bar)",
+                        subtitle = "Keeps a tiny button ready for amount + category only. You can also add the \"Add Expense\" tile to Quick Settings.",
+                        checked = quickAddShortcutEnabled,
+                        onCheckedChange = onToggleQuickAddShortcut
                     )
                     OutlinedButton(
                         onClick = onManageNotifAccess,

@@ -30,7 +30,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                 val manager = AppWidgetManager.getInstance(context) ?: return
                 val component = ComponentName(context, ExpenseWidgetProvider::class.java)
                 val ids = manager.getAppWidgetIds(component)
-                if (ids.isNullOrEmpty()) return
+                if (ids == null || ids.isEmpty()) return
                 for (id in ids) {
                     updateWidget(context, manager, id)
                 }
