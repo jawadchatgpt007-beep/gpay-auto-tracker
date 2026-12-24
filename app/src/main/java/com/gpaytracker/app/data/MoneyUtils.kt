@@ -1,15 +1,10 @@
 package com.gpaytracker.app.data
 
-import java.text.NumberFormat
-import java.util.Locale
-
 /**
  * Exact integer-paise money helpers to avoid floating-point rounding errors.
  * ₹1.00 = 100 paise.
  */
 object MoneyUtils {
-
-    private val indianIntFormat = NumberFormat.getIntegerInstance(Locale("en", "IN"))
 
     /** Parses strings like "1,685.50", "340", or "99.5" into exact paise without Double rounding. */
     fun parseToPaise(raw: String): Long? {
@@ -32,13 +27,13 @@ object MoneyUtils {
         }
     }
 
-    /** Formats paise in Indian grouping, e.g. 168550L -> "₹1,685.50", 34000L -> "₹340". */
+    /** Formats paise in Indian grouping consistently across JVM & Android (e.g. 10000000L -> "₹1,00,000"). */
     fun formatInr(paise: Long, alwaysShowPaise: Boolean = false): String {
         val isNegative = paise < 0L
         val absPaise = if (isNegative) -paise else paise
         val rupees = absPaise / 100L
         val remPaise = absPaise % 100L
-        val rupeeStr = indianIntFormat.format(rupees)
+        val rupeeStr = formatIndianInteger(rupees)
         val prefix = if (isNegative) "-₹" else "₹"
         return if (remPaise == 0L && !alwaysShowPaise) {
             "$prefix$rupeeStr"
@@ -55,5 +50,21 @@ object MoneyUtils {
         val remPaise = absPaise % 100L
         val sign = if (isNegative) "-" else ""
         return "$sign$rupees.${remPaise.toString().padStart(2, '0')}"
+    }
+
+    private fun formatIndianInteger(value: Long): String {
+        val s = value.toString()
+        if (s.length <= 3) return s
+        val lastThree = s.substring(s.length - 3)
+        var rest = s.substring(0, s.length - 3)
+        val groups = mutableListOf<String>()
+        while (rest.length > 2) {
+            groups.add(0, rest.substring(rest.length - 2))
+            rest = rest.substring(0, rest.length - 2)
+        }
+        if (rest.isNotEmpty()) {
+            groups.add(0, rest)
+        }
+        return groups.joinToString(",") + "," + lastThree
     }
 }
