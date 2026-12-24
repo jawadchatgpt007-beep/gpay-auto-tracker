@@ -413,7 +413,7 @@ fun MainScreen(
         AddExpenseDialog(
             rules = rules,
             onDismiss = { showAddDialog = false },
-            onAddManual = { amountPaise, merchant, type, category ->
+            onAddManual = { amountPaise, merchant, type, category, source ->
                 showAddDialog = false
                 scope.launch {
                     val id = db.addExpenseAsync(
@@ -422,16 +422,21 @@ fun MainScreen(
                             merchant = merchant,
                             category = category,
                             type = type,
-                            source = "Manual",
+                            source = source,
                             rawText = merchant,
                             timestampMillis = System.currentTimeMillis()
                         ),
                         deduplicate = false
                     )
                     if (id > 0L) {
+                        val prefix = if (type == TransactionType.CREDIT) {
+                            if (source == "Cash") "Cash In" else "Received"
+                        } else {
+                            if (source == "Cash") "Cash Out" else "Saved"
+                        }
                         Toast.makeText(
                             context,
-                            "Saved ${MoneyUtils.formatInr(amountPaise)} → ${category.displayName}",
+                            "$prefix ${MoneyUtils.formatInr(amountPaise)} → ${category.displayName}",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -518,6 +523,15 @@ private fun HomeTab(
     val todaySpentPaise = remember(expenses) {
         expenses.filter { it.type == TransactionType.DEBIT && isToday(it.timestampMillis) }.sumOf { it.amountPaise }
     }
+    val cashInPaise = remember(monthExpenses) {
+        monthExpenses.filter { it.source.equals("Cash", ignoreCase = true) && it.type == TransactionType.CREDIT }
+            .sumOf { it.amountPaise }
+    }
+    val cashOutPaise = remember(monthExpenses) {
+        monthExpenses.filter { it.source.equals("Cash", ignoreCase = true) && it.type == TransactionType.DEBIT }
+            .sumOf { it.amountPaise }
+    }
+    val hasCash = cashInPaise > 0L || cashOutPaise > 0L
     val categoryTotals = remember(monthExpenses) {
         monthExpenses
             .filter { it.type == TransactionType.DEBIT }
@@ -693,6 +707,41 @@ private fun HomeTab(
                             )
                         }
                     }
+
+                    if (hasCash) {
+                        val netCash = cashInPaise - cashOutPaise
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Cash In ${MoneyUtils.formatInr(cashInPaise)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF059669),
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Cash Out ${MoneyUtils.formatInr(cashOutPaise)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Net ${MoneyUtils.formatInr(netCash)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -820,16 +869,23 @@ private fun HistoryTab(
 ) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<ExpenseCategory?>(null) }
+    var selectedSource by remember { mutableStateOf("All") } // "All", "Cash", "UPI / Bank"
 
-    val filtered = remember(expenses, query, selectedCategory) {
+    val filtered = remember(expenses, query, selectedCategory, selectedSource) {
         expenses.filter { exp ->
+            val isCash = exp.source.equals("Cash", ignoreCase = true)
+            val matchesSource = when (selectedSource) {
+                "Cash" -> isCash
+                "UPI / Bank" -> !isCash
+                else -> true
+            }
             val matchesCat = selectedCategory == null || exp.category == selectedCategory
             val q = query.trim().lowercase(Locale.ROOT)
             val matchesQuery = q.isEmpty() ||
                 exp.merchant.lowercase(Locale.ROOT).contains(q) ||
                 exp.category.displayName.lowercase(Locale.ROOT).contains(q) ||
                 exp.source.lowercase(Locale.ROOT).contains(q)
-            matchesCat && matchesQuery
+            matchesSource && matchesCat && matchesQuery
         }
     }
 
@@ -840,7 +896,7 @@ private fun HistoryTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            placeholder = { Text("Search merchant or app...") },
+            placeholder = { Text("Search merchant, cash, or app...") },
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp)
@@ -849,8 +905,23 @@ private fun HistoryTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("All", "Cash", "UPI / Bank").forEach { src ->
+                FilterChip(
+                    selected = selectedSource == src,
+                    onClick = { selectedSource = src },
+                    label = { Text(src) }
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
@@ -1231,7 +1302,7 @@ private fun SettingsTab(
 
         item {
             Text(
-                text = "Expense v1.2.0 · Private & offline",
+                text = "Expense v1.3.0 · Private & offline",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -1342,10 +1413,11 @@ private fun ExpenseRow(
 private fun AddExpenseDialog(
     rules: List<CategoryRule>,
     onDismiss: () -> Unit,
-    onAddManual: (Long, String, TransactionType, ExpenseCategory) -> Unit,
+    onAddManual: (Long, String, TransactionType, ExpenseCategory, String) -> Unit,
     onAddFromNotification: (String) -> Unit
 ) {
-    var mode by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableIntStateOf(0) } // 0 = Cash / Manual, 1 = Paste Alert
+    var isCash by remember { mutableStateOf(true) }
     var notifText by remember { mutableStateOf("") }
     var amountStr by remember { mutableStateOf("") }
     var merchant by remember { mutableStateOf("") }
@@ -1359,23 +1431,114 @@ private fun AddExpenseDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add / Test Expense") },
+        title = { Text("Add Transaction") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TabRow(selectedTabIndex = mode) {
                     Tab(
                         selected = mode == 0,
                         onClick = { mode = 0 },
-                        text = { Text("Paste Alert") }
+                        text = { Text("Cash / Manual") }
                     )
                     Tab(
                         selected = mode == 1,
                         onClick = { mode = 1 },
-                        text = { Text("Manual") }
+                        text = { Text("Paste Alert") }
                     )
                 }
 
                 if (mode == 0) {
+                    // Payment source: Cash vs Bank/Other
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = isCash,
+                            onClick = { isCash = true },
+                            label = { Text("Cash") }
+                        )
+                        FilterChip(
+                            selected = !isCash,
+                            onClick = { isCash = false },
+                            label = { Text("Bank / Other") }
+                        )
+                    }
+
+                    // Direction: Outgoing vs Incoming
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = type == TransactionType.DEBIT,
+                            onClick = {
+                                type = TransactionType.DEBIT
+                                if (category == ExpenseCategory.INCOME) category = ExpenseCategory.FOOD
+                            },
+                            label = { Text(if (isCash) "Cash Out" else "Expense") }
+                        )
+                        FilterChip(
+                            selected = type == TransactionType.CREDIT,
+                            onClick = {
+                                type = TransactionType.CREDIT
+                                category = ExpenseCategory.INCOME
+                            },
+                            label = { Text(if (isCash) "Cash In" else "Received") }
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = amountStr,
+                        onValueChange = { amountStr = it },
+                        label = { Text("Amount (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    if (isCash) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("50", "100", "200", "500").forEach { quick ->
+                                FilterChip(
+                                    selected = amountStr == quick,
+                                    onClick = { amountStr = quick },
+                                    label = { Text("₹$quick") }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = merchant,
+                        onValueChange = { merchant = it },
+                        label = {
+                            Text(
+                                when {
+                                    isCash && type == TransactionType.CREDIT -> "From whom / note"
+                                    isCash -> "What for / note"
+                                    else -> "Merchant / Note"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    if (type == TransactionType.DEBIT) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ExpenseCategory.entries.filter { it != ExpenseCategory.INCOME }.forEach { cat ->
+                                FilterChip(
+                                    selected = category == cat,
+                                    onClick = { category = cat },
+                                    label = { Text(cat.displayName) }
+                                )
+                            }
+                        }
+                    }
+                } else {
                     OutlinedTextField(
                         value = notifText,
                         onValueChange = { notifText = it },
@@ -1427,69 +1590,28 @@ private fun AddExpenseDialog(
                             )
                         }
                     }
-                } else {
-                    OutlinedTextField(
-                        value = amountStr,
-                        onValueChange = { amountStr = it },
-                        label = { Text("Amount (₹)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    OutlinedTextField(
-                        value = merchant,
-                        onValueChange = { merchant = it },
-                        label = { Text("Merchant / Note") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = type == TransactionType.DEBIT,
-                            onClick = { type = TransactionType.DEBIT },
-                            label = { Text("Expense") }
-                        )
-                        FilterChip(
-                            selected = type == TransactionType.CREDIT,
-                            onClick = {
-                                type = TransactionType.CREDIT
-                                category = ExpenseCategory.INCOME
-                            },
-                            label = { Text("Received") }
-                        )
-                    }
-                    if (type == TransactionType.DEBIT) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ExpenseCategory.entries.filter { it != ExpenseCategory.INCOME }.forEach { cat ->
-                                FilterChip(
-                                    selected = category == cat,
-                                    onClick = { category = cat },
-                                    label = { Text(cat.displayName) }
-                                )
-                            }
-                        }
-                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (mode == 0) {
+                    if (mode == 1) {
                         onAddFromNotification(notifText)
                     } else if (manualPaise != null && manualPaise > 0L) {
+                        val source = if (isCash) "Cash" else "Manual"
                         val cleanMerchant = merchant.trim().ifEmpty {
-                            if (type == TransactionType.CREDIT) "Received" else "Expense"
+                            when {
+                                isCash && type == TransactionType.CREDIT -> "Cash received"
+                                isCash -> "Cash spent"
+                                type == TransactionType.CREDIT -> "Received"
+                                else -> "Expense"
+                            }
                         }
-                        onAddManual(manualPaise, cleanMerchant, type, category)
+                        onAddManual(manualPaise, cleanMerchant, type, category, source)
                     }
                 },
-                enabled = if (mode == 0) notifText.isNotBlank() else (manualPaise ?: 0L) > 0L
+                enabled = if (mode == 1) notifText.isNotBlank() else (manualPaise ?: 0L) > 0L
             ) {
                 Text("Save")
             }
