@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Auto UPI Expense Tracker</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      line-height: 1.6;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 28px 20px;
+      color: #0f172a;
+      background: #f8fafc;
+    }
+    h1 { color: #0f766e; margin-bottom: 4px; }
+    h2 { margin-top: 24px; font-size: 1.1rem; }
+    .meta { color: #64748b; font-size: 0.9rem; margin-bottom: 24px; }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin: 16px 0;
+    }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy</h1>
+  <p class="meta">Effective date: December 24, 2026 · App: Auto UPI Expense Tracker (<code>com.gpaytracker.app</code>)</p>
+
+  <div class="card">
+    <strong>Short summary:</strong> All expense tracking happens 100% locally on your Android device. We do not collect, transmit, store on servers, or sell any personal or financial data.
+  </div>
+
+  <h2>1. Information Processed Locally</h2>
+  <p>
+    With your explicit permission, the app uses Android's <strong>Notification Listener Service</strong> to detect incoming payment alerts from UPI apps (such as Google Pay, PhonePe, Paytm, BHIM) and bank/SMS alerts so it can automatically record the amount, merchant name, date, and spending category in an offline SQLite database on your device.
+  </p>
+
+  <h2>2. Permissions Used</h2>
+  <ul>
+    <li><strong>Notification Access:</strong> Required solely to read payment notifications locally and create expense entries automatically.</li>
+    <li><strong>Post Notifications (optional):</strong> Used only if you enable quiet "Logged ₹…" confirmation alerts so you can quickly change a category.</li>
+    <li><strong>Biometric / Device Credential (optional):</strong> Used only if you enable App Lock in Settings. Authentication is handled entirely by Android.</li>
+  </ul>
+
+  <h2>3. No Data Collection or Sharing</h2>
+  <ul>
+    <li>No internet servers, cloud sync, or user accounts.</li>
+    <li>No ads, analytics SDKs, or third-party trackers.</li>
+    <li>No notification text or financial data ever leaves your phone unless you manually tap <strong>Export CSV</strong> and choose where to share the file.</li>
+  </ul>
+
+  <h2>4. Data Control &amp; Deletion</h2>
+  <p>
+    You can edit or delete individual expenses at any time inside the app, disable Notification Access in Android Settings, or uninstall the app to permanently remove all locally stored data.
+  </p>
+
+  <h2>5. Contact</h2>
+  <p>
+    For questions or feedback, please open an issue on GitHub:
+    <a href="https://github.com/jawadchatgpt007-beep/gpay-auto-tracker/issues">github.com/jawadchatgpt007-beep/gpay-auto-tracker/issues</a>
+  </p>
+</body>
+</html>
