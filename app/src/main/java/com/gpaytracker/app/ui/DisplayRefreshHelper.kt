@@ -13,14 +13,15 @@ object DisplayRefreshHelper {
     fun enableMaxRefreshRate(activity: Activity) {
         val window = activity.window ?: return
         val decor = window.decorView
-        val apply = {
+
+        fun applyMode() {
             try {
                 val display: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     activity.display
                 } else {
                     @Suppress("DEPRECATION")
                     activity.windowManager?.defaultDisplay
-                } ?: return@try
+                } ?: return
 
                 val currentMode = display.mode
                 val bestMode = display.supportedModes
@@ -30,7 +31,7 @@ object DisplayRefreshHelper {
                     }
                     .maxByOrNull { it.refreshRate }
                     ?: display.supportedModes.maxByOrNull { it.refreshRate }
-                    ?: return@try
+                    ?: return
 
                 val params = window.attributes
                 var changed = false
@@ -49,7 +50,8 @@ object DisplayRefreshHelper {
                 // Safe fallback on devices that restrict display mode overrides.
             }
         }
-        apply()
-        decor.post { apply() }
+
+        applyMode()
+        decor.post { applyMode() }
     }
 }
