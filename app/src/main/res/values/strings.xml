@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GPay Auto Tracker</string>
+    <string name="notification_listener_label">GPay Auto Expense Capture</string>
+</resources>

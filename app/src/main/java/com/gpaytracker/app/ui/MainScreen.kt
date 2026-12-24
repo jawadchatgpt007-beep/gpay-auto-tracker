@@ -1,0 +1,1178 @@
+package com.gpaytracker.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Rule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.gpaytracker.app.data.CategoryRule
+import com.gpaytracker.app.data.Expense
+import com.gpaytracker.app.data.ExpenseCategory
+import com.gpaytracker.app.data.ExpenseDatabase
+import com.gpaytracker.app.data.TransactionType
+import com.gpaytracker.app.parser.ExpenseParser
+import com.gpaytracker.app.service.UpiNotificationListener
+import java.io.File
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private val indianFormat = NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
+    maximumFractionDigits = 2
+}
+
+private fun formatInr(amount: Double): String = "₹${indianFormat.format(amount)}"
+
+private fun formatDate(millis: Long): String {
+    val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN"))
+    return sdf.format(Date(millis))
+}
+
+private fun isCurrentMonth(millis: Long): Boolean {
+    val now = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    return now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+        now.get(Calendar.MONTH) == cal.get(Calendar.MONTH)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(db: ExpenseDatabase) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val expenses by db.expenses.collectAsState()
+    val rules by db.rules.collectAsState()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var notifEnabled by remember { mutableStateOf(UpiNotificationListener.isNotificationAccessEnabled(context)) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingExpense by remember { mutableStateOf<Expense?>(null) }
+
+    val prefs = remember { context.getSharedPreferences(UpiNotificationListener.PREFS_NAME, Context.MODE_PRIVATE) }
+    var listenAllApps by remember { mutableStateOf(prefs.getBoolean(UpiNotificationListener.KEY_LISTEN_ALL_APPS, true)) }
+
+    // Re-check notification access whenever user returns from Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifEnabled = UpiNotificationListener.isNotificationAccessEnabled(context)
+                db.refreshAll()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = when (selectedTab) {
+                            0 -> "GPay Auto Tracker"
+                            1 -> "History"
+                            else -> "Category Rules"
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                actions = {
+                    if (selectedTab != 2) {
+                        IconButton(onClick = { shareCsvExport(context, db) }) {
+                            Icon(Icons.Outlined.FileDownload, contentDescription = "Export CSV")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Outlined.Home, contentDescription = "Home") },
+                    label = { Text("Home") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Outlined.History, contentDescription = "History") },
+                    label = { Text("History") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Outlined.Rule, contentDescription = "Rules") },
+                    label = { Text("Rules") }
+                )
+            }
+        },
+        floatingActionButton = {
+            if (selectedTab != 2) {
+                FloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add Expense")
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when (selectedTab) {
+                0 -> HomeTab(
+                    expenses = expenses,
+                    notifEnabled = notifEnabled,
+                    onEnableAccess = { openNotificationSettings(context) },
+                    onExpenseClick = { editingExpense = it },
+                    onSeeAll = { selectedTab = 1 }
+                )
+                1 -> HistoryTab(
+                    expenses = expenses,
+                    onExpenseClick = { editingExpense = it }
+                )
+                2 -> RulesTab(
+                    rules = rules,
+                    listenAllApps = listenAllApps,
+                    notifEnabled = notifEnabled,
+                    onToggleListenAll = { enabled ->
+                        listenAllApps = enabled
+                        prefs.edit().putBoolean(UpiNotificationListener.KEY_LISTEN_ALL_APPS, enabled).apply()
+                    },
+                    onEnableAccess = { openNotificationSettings(context) },
+                    onAddRule = { kw, cat ->
+                        val updated = db.addRuleAndRetag(kw, cat)
+                        val msg = if (updated > 0) {
+                            "Rule saved · Re-tagged $updated expense(s)"
+                        } else {
+                            "Rule saved for future expenses"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    },
+                    onDeleteRule = { db.deleteRule(it.id) }
+                )
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        AddExpenseDialog(
+            rules = rules,
+            onDismiss = { showAddDialog = false },
+            onAddManual = { amount, merchant, type, category ->
+                db.addExpense(
+                    Expense(
+                        amount = amount,
+                        merchant = merchant,
+                        category = category,
+                        type = type,
+                        source = "Manual",
+                        rawText = merchant,
+                        timestampMillis = System.currentTimeMillis()
+                    ),
+                    deduplicate = false
+                )
+                showAddDialog = false
+                Toast.makeText(context, "Saved ${formatInr(amount)} → ${category.displayName}", Toast.LENGTH_SHORT).show()
+            },
+            onAddFromNotification = { rawText ->
+                val saved = db.parseAndSave(rawText, source = "Test")
+                if (saved != null) {
+                    showAddDialog = false
+                    Toast.makeText(
+                        context,
+                        "Saved ${formatInr(saved.amount)} (${saved.merchant}) → ${saved.category.displayName}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Could not detect an expense. Try: Paid ₹250 to Zomato",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        )
+    }
+
+    editingExpense?.let { exp ->
+        EditExpenseDialog(
+            expense = exp,
+            onDismiss = { editingExpense = null },
+            onUpdateCategory = { newCat, rememberRule ->
+                db.updateExpenseCategory(exp.id, newCat)
+                if (rememberRule && exp.type == TransactionType.DEBIT) {
+                    db.addRuleAndRetag(exp.merchant, newCat)
+                    Toast.makeText(context, "Always tagging \"${exp.merchant}\" as ${newCat.displayName}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Updated to ${newCat.displayName}", Toast.LENGTH_SHORT).show()
+                }
+                editingExpense = null
+            },
+            onDelete = {
+                db.deleteExpense(exp.id)
+                editingExpense = null
+                Toast.makeText(context, "Expense deleted", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun HomeTab(
+    expenses: List<Expense>,
+    notifEnabled: Boolean,
+    onEnableAccess: () -> Unit,
+    onExpenseClick: (Expense) -> Unit,
+    onSeeAll: () -> Unit
+) {
+    val monthExpenses = remember(expenses) { expenses.filter { isCurrentMonth(it.timestampMillis) } }
+    val totalSpent = remember(monthExpenses) {
+        monthExpenses.filter { it.type == TransactionType.DEBIT }.sumOf { it.amount }
+    }
+    val totalReceived = remember(monthExpenses) {
+        monthExpenses.filter { it.type == TransactionType.CREDIT }.sumOf { it.amount }
+    }
+    val categoryTotals = remember(monthExpenses) {
+        monthExpenses
+            .filter { it.type == TransactionType.DEBIT }
+            .groupBy { it.category }
+            .mapValues { (_, list) -> list.sumOf { it.amount } }
+            .entries
+            .sortedByDescending { it.value }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Notification Access Status Banner
+        item {
+            if (!notifEnabled) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Turn on Auto-Track",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Text(
+                            text = "Allow notification access so this app can automatically log Google Pay, PhonePe, Paytm, and bank alerts offline on your phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Button(onClick = onEnableAccess) {
+                            Text("Enable Notification Access")
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF059669).copy(alpha = 0.12f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF059669),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Auto-tracking active · Private & offline",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF059669),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        // Monthly Summary Card
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Spent this month",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = formatInr(totalSpent),
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                "Received",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                formatInr(totalReceived),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFF059669),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                "Transactions",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "${monthExpenses.size}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Category Breakdown
+        if (categoryTotals.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Top Categories",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        categoryTotals.take(5).forEach { (category, amount) ->
+                            val ratio = if (totalSpent > 0) (amount / totalSpent).toFloat() else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        category.displayName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "${formatInr(amount)} (${(ratio * 100).toInt()}%)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = category.color,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent Expenses Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Recent Expenses",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (expenses.isNotEmpty()) {
+                    TextButton(onClick = onSeeAll) {
+                        Text("See all")
+                    }
+                }
+            }
+        }
+
+        if (expenses.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "No expenses yet",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            "Make a GPay payment with Auto-Track on, or tap + to add/test a notification.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(expenses.take(8), key = { it.id }) { expense ->
+                ExpenseRow(expense = expense, onClick = { onExpenseClick(expense) })
+            }
+        }
+
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun HistoryTab(
+    expenses: List<Expense>,
+    onExpenseClick: (Expense) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<ExpenseCategory?>(null) }
+
+    val filtered = remember(expenses, query, selectedCategory) {
+        expenses.filter { exp ->
+            val matchesCat = selectedCategory == null || exp.category == selectedCategory
+            val q = query.trim().lowercase(Locale.ROOT)
+            val matchesQuery = q.isEmpty() ||
+                exp.merchant.lowercase(Locale.ROOT).contains(q) ||
+                exp.category.displayName.lowercase(Locale.ROOT).contains(q) ||
+                exp.source.lowercase(Locale.ROOT).contains(q)
+            matchesCat && matchesQuery
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            placeholder = { Text("Search merchant or app...") },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = selectedCategory == null,
+                onClick = { selectedCategory = null },
+                label = { Text("All") }
+            )
+            ExpenseCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                    label = { Text(cat.displayName) }
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "No matching expenses",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filtered, key = { it.id }) { expense ->
+                    ExpenseRow(expense = expense, onClick = { onExpenseClick(expense) })
+                }
+                item { Spacer(Modifier.height(72.dp)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RulesTab(
+    rules: List<CategoryRule>,
+    listenAllApps: Boolean,
+    notifEnabled: Boolean,
+    onToggleListenAll: (Boolean) -> Unit,
+    onEnableAccess: () -> Unit,
+    onAddRule: (String, ExpenseCategory) -> Unit,
+    onDeleteRule: (CategoryRule) -> Unit
+) {
+    var keyword by remember { mutableStateOf("") }
+    var selectedCat by remember { mutableStateOf(ExpenseCategory.FOOD) }
+    var dropdownExpanded by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Settings Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Also capture bank & SMS alerts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Catches UPI debit/credit alerts from any bank app or Messages",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = listenAllApps, onCheckedChange = onToggleListenAll)
+                    }
+                    OutlinedButton(
+                        onClick = onEnableAccess,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (notifEnabled) "Manage Notification Access" else "Enable Notification Access")
+                    }
+                }
+            }
+        }
+
+        // Add Rule Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Add Auto-Category Rule",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Keyword (e.g. chai, gym, dmart)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    ExposedDropdownMenuBox(
+                        expanded = dropdownExpanded,
+                        onExpandedChange = { dropdownExpanded = !dropdownExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = selectedCat.displayName,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Category") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        ExposedDropdownMenu(
+                            expanded = dropdownExpanded,
+                            onDismissRequest = { dropdownExpanded = false }
+                        ) {
+                            ExpenseCategory.entries.filter { it != ExpenseCategory.INCOME }.forEach { cat ->
+                                DropdownMenuItem(
+                                    text = { Text(cat.displayName) },
+                                    onClick = {
+                                        selectedCat = cat
+                                        dropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            if (keyword.isNotBlank()) {
+                                onAddRule(keyword.trim(), selectedCat)
+                                keyword = ""
+                            }
+                        },
+                        enabled = keyword.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Rule & Re-tag")
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                "Active Rules (${rules.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        items(rules, key = { it.id }) { rule ->
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(rule.category.color)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                rule.keyword,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                rule.category.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(onClick = { onDeleteRule(rule) }) {
+                        Icon(
+                            Icons.Outlined.Delete,
+                            contentDescription = "Delete rule",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpenseRow(
+    expense: Expense,
+    onClick: () -> Unit
+) {
+    val isCredit = expense.type == TransactionType.CREDIT
+    val amountText = (if (isCredit) "+" else "−") + formatInr(expense.amount)
+    val amountColor = if (isCredit) Color(0xFF059669) else MaterialTheme.colorScheme.onSurface
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(expense.category.color.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = expense.category.displayName.take(1),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = expense.category.color,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = expense.merchant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${expense.category.displayName} · ${expense.source} · ${formatDate(expense.timestampMillis)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = amountColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddExpenseDialog(
+    rules: List<CategoryRule>,
+    onDismiss: () -> Unit,
+    onAddManual: (Double, String, TransactionType, ExpenseCategory) -> Unit,
+    onAddFromNotification: (String) -> Unit
+) {
+    var mode by remember { mutableIntStateOf(0) } // 0 = Paste Notification, 1 = Manual
+    var notifText by remember { mutableStateOf("") }
+    var amountStr by remember { mutableStateOf("") }
+    var merchant by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(TransactionType.DEBIT) }
+    var category by remember { mutableStateOf(ExpenseCategory.FOOD) }
+
+    val preview = remember(notifText, rules) {
+        if (notifText.isBlank()) null else ExpenseParser.parse(notifText, rules, "Test")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add / Test Expense") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TabRow(selectedTabIndex = mode) {
+                    Tab(
+                        selected = mode == 0,
+                        onClick = { mode = 0 },
+                        text = { Text("Paste Alert") }
+                    )
+                    Tab(
+                        selected = mode == 1,
+                        onClick = { mode = 1 },
+                        text = { Text("Manual") }
+                    )
+                }
+
+                if (mode == 0) {
+                    OutlinedTextField(
+                        value = notifText,
+                        onValueChange = { notifText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("GPay notification or bank SMS") },
+                        placeholder = { Text("Paid ₹340 to Zomato via UPI") },
+                        minLines = 3,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    if (preview != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "${formatInr(preview.amount)} · ${preview.merchant} → ${preview.category.displayName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "Paid ₹340 to Zomato via UPI",
+                            "Sent ₹685 to Blinkit",
+                            "Received ₹1500 from Rahul Sharma"
+                        ).forEach { sample ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { notifText = sample },
+                                label = { Text(sample.take(20) + "…") }
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = amountStr,
+                        onValueChange = { amountStr = it },
+                        label = { Text("Amount (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = merchant,
+                        onValueChange = { merchant = it },
+                        label = { Text("Merchant / Note") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = type == TransactionType.DEBIT,
+                            onClick = { type = TransactionType.DEBIT },
+                            label = { Text("Expense") }
+                        )
+                        FilterChip(
+                            selected = type == TransactionType.CREDIT,
+                            onClick = {
+                                type = TransactionType.CREDIT
+                                category = ExpenseCategory.INCOME
+                            },
+                            label = { Text("Received") }
+                        )
+                    }
+                    if (type == TransactionType.DEBIT) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ExpenseCategory.entries.filter { it != ExpenseCategory.INCOME }.forEach { cat ->
+                                FilterChip(
+                                    selected = category == cat,
+                                    onClick = { category = cat },
+                                    label = { Text(cat.displayName) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (mode == 0) {
+                        onAddFromNotification(notifText)
+                    } else {
+                        val amt = amountStr.toDoubleOrNull()
+                        if (amt != null && amt > 0.0) {
+                            val cleanMerchant = merchant.trim().ifEmpty {
+                                if (type == TransactionType.CREDIT) "Received" else "Expense"
+                            }
+                            onAddManual(amt, cleanMerchant, type, category)
+                        }
+                    }
+                },
+                enabled = if (mode == 0) notifText.isNotBlank() else (amountStr.toDoubleOrNull() ?: 0.0) > 0.0
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun EditExpenseDialog(
+    expense: Expense,
+    onDismiss: () -> Unit,
+    onUpdateCategory: (ExpenseCategory, Boolean) -> Unit,
+    onDelete: () -> Unit
+) {
+    var selectedCat by remember { mutableStateOf(expense.category) }
+    var rememberRule by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(expense.merchant, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "${formatInr(expense.amount)} · ${expense.source} · ${formatDate(expense.timestampMillis)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Category",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExpenseCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCat == cat,
+                            onClick = { selectedCat = cat },
+                            label = { Text(cat.displayName) }
+                        )
+                    }
+                }
+                if (expense.type == TransactionType.DEBIT && selectedCat != expense.category) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Always use for \"${expense.merchant}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(checked = rememberRule, onCheckedChange = { rememberRule = it })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onUpdateCategory(selectedCat, rememberRule) }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDelete) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+}
+
+private fun shareCsvExport(context: Context, db: ExpenseDatabase) {
+    try {
+        val csv = db.exportCsv()
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(exportDir, "gpay_expenses.csv")
+        file.writeText(csv)
+
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "GPay Auto Tracker Expenses")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Export expenses CSV"))
+    } catch (e: Exception) {
+        Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+    }
+}

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Clean Rupee-inspired emblem -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,30h40v7h-13c2.2,2.4 3.7,5.4 4.2,9h8.8v6h-8.8c-1.1,8.5 -7.8,14.5 -17.7,15.4l15.5,16.6h-9.8l-16.2,-17.5v-5.5h8.2c6.2,0 10.6,-3.1 11.7,-9h-19.9v-6h19.6c-1.3,-3.6 -5,-6 -10.3,-6h-9.3v-7z" />
+</vector>
