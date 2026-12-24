@@ -113,7 +113,7 @@ object DefaultRules {
         // Bills & Recharges
         "jio" to ExpenseCategory.BILLS,
         "airtel" to ExpenseCategory.BILLS,
-        "vi " to ExpenseCategory.BILLS,
+        "vi" to ExpenseCategory.BILLS,
         "vodafone" to ExpenseCategory.BILLS,
         "bsnl" to ExpenseCategory.BILLS,
         "recharge" to ExpenseCategory.BILLS,

@@ -19,8 +19,12 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+        try {
+            for (appWidgetId in appWidgetIds) {
+                updateWidget(context, appWidgetManager, appWidgetId)
+            }
+        } catch (_: Exception) {
+            // Safe guard if launcher or DB is temporarily unavailable.
         }
     }
 

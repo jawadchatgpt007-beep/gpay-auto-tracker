@@ -55,6 +55,7 @@ class MainActivity : FragmentActivity() {
             }
             if (event == Lifecycle.Event.ON_RESUME) {
                 skipNextLock = false
+                DisplayRefreshHelper.enableMaxRefreshRate(this)
             }
         })
 

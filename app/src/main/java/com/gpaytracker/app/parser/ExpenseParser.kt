@@ -157,6 +157,10 @@ object ExpenseParser {
             }
     }
 
+    private val wordBoundaryKeywords = setOf(
+        "vi", "tea", "gas", "emi", "ola", "rent", "gym", "shell"
+    )
+
     fun categorize(
         merchant: String,
         rawText: String,
@@ -168,7 +172,13 @@ object ExpenseParser {
         val haystack = "$merchant $rawText".lowercase(Locale.ROOT)
         for (rule in rules) {
             val kw = rule.keyword.trim().lowercase(Locale.ROOT)
-            if (kw.isNotEmpty() && haystack.contains(kw)) {
+            if (kw.isEmpty()) continue
+            val matched = if (kw in wordBoundaryKeywords) {
+                Regex("""(?:^|[^a-z0-9])${Regex.escape(kw)}(?:$|[^a-z0-9])""").containsMatchIn(haystack)
+            } else {
+                haystack.contains(kw)
+            }
+            if (matched) {
                 return rule.category
             }
         }

@@ -6,7 +6,9 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,8 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -68,6 +70,7 @@ class QuickAddActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         // Allow launching directly over the lock screen for instant entry
         DisplayRefreshHelper.enableMaxRefreshRate(this)
@@ -148,6 +151,10 @@ private fun QuickAddSheet(
         }
     }
 
+    BackHandler(enabled = isSaving) {
+        // Wait for the in-flight DB insert to finish before closing.
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -155,8 +162,9 @@ private fun QuickAddSheet(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClose
+                onClick = { if (!isSaving) onClose() }
             )
+            .navigationBarsPadding()
             .imePadding(),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -190,7 +198,7 @@ private fun QuickAddSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    TextButton(onClick = onClose) {
+                    TextButton(onClick = onClose, enabled = !isSaving) {
                         Text("Close")
                     }
                 }

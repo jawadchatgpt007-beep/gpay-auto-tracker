@@ -11,32 +11,45 @@ import android.view.Display
 object DisplayRefreshHelper {
 
     fun enableMaxRefreshRate(activity: Activity) {
-        try {
-            val window = activity.window ?: return
-            val display: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity.display
-            } else {
-                @Suppress("DEPRECATION")
-                activity.windowManager?.defaultDisplay
-            } ?: return
+        val window = activity.window ?: return
+        val decor = window.decorView
+        val apply = {
+            try {
+                val display: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    activity.display
+                } else {
+                    @Suppress("DEPRECATION")
+                    activity.windowManager?.defaultDisplay
+                } ?: return@try
 
-            val currentMode = display.mode
-            val bestMode = display.supportedModes
-                .filter {
-                    it.physicalWidth == currentMode.physicalWidth &&
-                        it.physicalHeight == currentMode.physicalHeight
+                val currentMode = display.mode
+                val bestMode = display.supportedModes
+                    .filter {
+                        it.physicalWidth == currentMode.physicalWidth &&
+                            it.physicalHeight == currentMode.physicalHeight
+                    }
+                    .maxByOrNull { it.refreshRate }
+                    ?: display.supportedModes.maxByOrNull { it.refreshRate }
+                    ?: return@try
+
+                val params = window.attributes
+                var changed = false
+                if (params.preferredDisplayModeId != bestMode.modeId) {
+                    params.preferredDisplayModeId = bestMode.modeId
+                    changed = true
                 }
-                .maxByOrNull { it.refreshRate }
-                ?: display.supportedModes.maxByOrNull { it.refreshRate }
-                ?: return
-
-            val params = window.attributes
-            if (params.preferredDisplayModeId != bestMode.modeId) {
-                params.preferredDisplayModeId = bestMode.modeId
-                window.attributes = params
+                if (params.preferredRefreshRate != bestMode.refreshRate) {
+                    params.preferredRefreshRate = bestMode.refreshRate
+                    changed = true
+                }
+                if (changed) {
+                    window.attributes = params
+                }
+            } catch (_: Exception) {
+                // Safe fallback on devices that restrict display mode overrides.
             }
-        } catch (_: Exception) {
-            // Safe fallback on devices that restrict display mode overrides.
         }
+        apply()
+        decor.post { apply() }
     }
 }

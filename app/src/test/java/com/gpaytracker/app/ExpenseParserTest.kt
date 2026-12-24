@@ -86,4 +86,31 @@ class ExpenseParserTest {
         assertNull(ExpenseParser.parse("Payment of ₹200 to Swiggy failed", defaultRules))
         assertNull(ExpenseParser.parse("Priya has requested ₹300 via Google Pay", defaultRules))
     }
+
+    @Test
+    fun shortKeywordWordBoundaryPreventsFalseMatches() {
+        val ravi = ExpenseParser.parse("Paid ₹150 to Ravi Stores", defaultRules, "GPay")
+        assertNotNull(ravi)
+        assertEquals(ExpenseCategory.TRANSFERS, ravi!!.category)
+
+        val chemist = ExpenseParser.parse("Paid ₹240 to Apollo Chemist", defaultRules, "GPay")
+        assertNotNull(chemist)
+        assertEquals(ExpenseCategory.HEALTH, chemist!!.category)
+
+        val chocolate = ExpenseParser.parse("Paid ₹180 to Chocolate Room India", defaultRules, "GPay")
+        assertNotNull(chocolate)
+        assertEquals(ExpenseCategory.OTHER, chocolate!!.category)
+
+        val movie = ExpenseParser.parse("Paid ₹350 to Movie Tickets Online", defaultRules, "GPay")
+        assertNotNull(movie)
+        assertEquals(ExpenseCategory.OTHER, movie!!.category)
+
+        val viBill = ExpenseParser.parse("Paid ₹299 to Vi Prepaid", defaultRules, "GPay")
+        assertNotNull(viBill)
+        assertEquals(ExpenseCategory.BILLS, viBill!!.category)
+
+        val rent = ExpenseParser.parse("Paid ₹12,000 to House Rent", defaultRules, "GPay")
+        assertNotNull(rent)
+        assertEquals(ExpenseCategory.BILLS, rent!!.category)
+    }
 }

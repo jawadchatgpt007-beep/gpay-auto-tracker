@@ -191,6 +191,8 @@ fun MainScreen(
             Toast.makeText(context, "Notifications enabled", Toast.LENGTH_SHORT).show()
         } else {
             settings.setCaptureAlertsEnabled(false)
+            settings.setQuickAddShortcutEnabled(false)
+            QuickAddNotificationHelper.hide(context)
             Toast.makeText(context, "Notification permission denied", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1333,7 +1335,7 @@ private fun SettingsTab(
 
         item {
             Text(
-                text = "Expense v1.4.0 · Private & offline · 120Hz",
+                text = "Expense v1.4.1 · Private & offline · 120Hz",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -1660,8 +1662,8 @@ private fun EditExpenseDialog(
     onUpdateCategory: (ExpenseCategory, Boolean) -> Unit,
     onDelete: () -> Unit
 ) {
-    var selectedCat by remember { mutableStateOf(expense.category) }
-    var rememberRule by remember { mutableStateOf(false) }
+    var selectedCat by remember(expense.id) { mutableStateOf(expense.category) }
+    var rememberRule by remember(expense.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
