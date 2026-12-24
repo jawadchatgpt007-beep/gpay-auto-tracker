@@ -3,9 +3,13 @@ name: Build Android APK
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -45,6 +49,13 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
 
+      - name: Prepare versioned APK name
+        run: |
+          VERSION=$(grep 'versionName = "' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+          cp app/build/outputs/apk/release/app-release.apk "Expense-v${VERSION}.apk"
+          echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "APK_FILE=Expense-v${VERSION}.apk" >> "$GITHUB_ENV"
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -58,3 +69,18 @@ jobs:
           name: Auto-UPI-Tracker-Release-APK
           path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+      - name: Publish APK to GitHub Release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${APP_VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "Expense ${TAG}" \
+              --notes "Download \`${APK_FILE}\` below to install on your Android phone." \
+              --latest
+          fi
