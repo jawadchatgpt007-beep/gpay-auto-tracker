@@ -10,8 +10,7 @@ import android.widget.RemoteViews
 import com.gpaytracker.app.MainActivity
 import com.gpaytracker.app.R
 import com.gpaytracker.app.data.ExpenseDatabase
-import java.text.NumberFormat
-import java.util.Locale
+import com.gpaytracker.app.data.MoneyUtils
 
 class ExpenseWidgetProvider : AppWidgetProvider() {
 
@@ -26,10 +25,6 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        private val indianFormat = NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-            maximumFractionDigits = 0
-        }
-
         fun refreshAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, ExpenseWidgetProvider::class.java)
@@ -46,11 +41,11 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val db = ExpenseDatabase.getInstance(context)
-            val (today, month) = db.getWidgetTotals()
+            val (todayPaise, monthPaise) = db.getWidgetTotalsPaise()
 
             val views = RemoteViews(context.packageName, R.layout.widget_expense_summary).apply {
-                setTextViewText(R.id.widget_today_value, "₹${indianFormat.format(today)}")
-                setTextViewText(R.id.widget_month_value, "₹${indianFormat.format(month)}")
+                setTextViewText(R.id.widget_today_value, MoneyUtils.formatInr(todayPaise))
+                setTextViewText(R.id.widget_month_value, MoneyUtils.formatInr(monthPaise))
 
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

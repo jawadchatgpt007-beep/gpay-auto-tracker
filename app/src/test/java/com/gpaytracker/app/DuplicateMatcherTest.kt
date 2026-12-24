@@ -11,14 +11,14 @@ class DuplicateMatcherTest {
     @Test
     fun deduplicatesCrossSourceWithin90Seconds() {
         val gpay = DuplicateMatcher.Candidate(
-            amount = 340.0,
+            amountPaise = 34_000L,
             type = TransactionType.DEBIT,
             source = "GPay",
             rawText = "Paid ₹340.00 to Zomato",
             timestampMillis = 1_000_000L
         )
         val bankSms = DuplicateMatcher.Candidate(
-            amount = 340.0,
+            amountPaise = 34_000L,
             type = TransactionType.DEBIT,
             source = "SMS",
             rawText = "Rs.340 debited from A/c XX1234 for UPI/zomato",
@@ -30,14 +30,14 @@ class DuplicateMatcherTest {
     @Test
     fun keepsBackToBackSameAppPaymentsOver15SecondsApart() {
         val firstTea = DuplicateMatcher.Candidate(
-            amount = 20.0,
+            amountPaise = 2_000L,
             type = TransactionType.DEBIT,
             source = "GPay",
             rawText = "Paid ₹20 to Raju Chai Stall",
             timestampMillis = 1_000_000L
         )
         val secondTea = DuplicateMatcher.Candidate(
-            amount = 20.0,
+            amountPaise = 2_000L,
             type = TransactionType.DEBIT,
             source = "GPay",
             rawText = "Paid ₹20 to Raju Chai Stall",
@@ -49,14 +49,14 @@ class DuplicateMatcherTest {
     @Test
     fun deduplicatesIdenticalSameSourceRepostWithin15Seconds() {
         val first = DuplicateMatcher.Candidate(
-            amount = 150.0,
+            amountPaise = 15_000L,
             type = TransactionType.DEBIT,
             source = "GPay",
             rawText = "Paid ₹150 to Swiggy",
             timestampMillis = 1_000_000L
         )
         val repost = DuplicateMatcher.Candidate(
-            amount = 150.0,
+            amountPaise = 15_000L,
             type = TransactionType.DEBIT,
             source = "GPay",
             rawText = "paid  ₹150 to swiggy",
@@ -66,21 +66,21 @@ class DuplicateMatcherTest {
     }
 
     @Test
-    fun doesNotDeduplicateCrossSourceAfter90Seconds() {
-        val gpay = DuplicateMatcher.Candidate(
-            amount = 100.0,
+    fun distinguishesDifferentPaiseAmounts() {
+        val first = DuplicateMatcher.Candidate(
+            amountPaise = 10_000L,
             type = TransactionType.DEBIT,
             source = "GPay",
-            rawText = "Paid ₹100 to Cafe",
+            rawText = "Paid ₹100.00 to Cafe",
             timestampMillis = 1_000_000L
         )
-        val sms = DuplicateMatcher.Candidate(
-            amount = 100.0,
+        val second = DuplicateMatcher.Candidate(
+            amountPaise = 10_001L,
             type = TransactionType.DEBIT,
             source = "SMS",
-            rawText = "Rs.100 debited for UPI/cafe",
-            timestampMillis = 1_120_000L
+            rawText = "Rs.100.01 debited for UPI/cafe",
+            timestampMillis = 1_005_000L
         )
-        assertFalse(DuplicateMatcher.isDuplicate(sms, gpay))
+        assertFalse(DuplicateMatcher.isDuplicate(second, first))
     }
 }

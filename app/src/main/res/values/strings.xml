@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">GPay Auto Tracker</string>
-    <string name="notification_listener_label">GPay Auto Expense Capture</string>
-    <string name="widget_label">GPay Spend Summary</string>
-    <string name="widget_description">Shows today and monthly UPI spending</string>
+    <string name="app_name">Expense</string>
+    <string name="notification_listener_label">Expense Auto Capture</string>
+    <string name="widget_label">Expense Summary</string>
+    <string name="widget_description">Shows today and monthly spending</string>
 </resources>

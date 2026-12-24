@@ -12,7 +12,8 @@ enum class ExpenseCategory(
     val color: Color
 ) {
     FOOD("Food", Color(0xFFEA580C)),
-    GROCERIES("Groceries", Color(0xFF16A34A)),
+    GROCERIES("Grocery", Color(0xFF16A34A)),
+    DRESS("Dress", Color(0xFFE11D48)),
     TRANSPORT("Transport", Color(0xFF2563EB)),
     BILLS("Bills", Color(0xFF7C3AED)),
     SHOPPING("Shopping", Color(0xFFDB2777)),
@@ -24,20 +25,24 @@ enum class ExpenseCategory(
 
     companion object {
         fun fromName(name: String): ExpenseCategory =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) || it.displayName.equals(name, ignoreCase = true) }
-                ?: OTHER
+            entries.firstOrNull {
+                it.name.equals(name, ignoreCase = true) ||
+                    it.displayName.equals(name, ignoreCase = true) ||
+                    (it == GROCERIES && name.equals("Groceries", ignoreCase = true))
+            } ?: OTHER
     }
 }
 
 data class Expense(
     val id: Long = 0L,
-    val amount: Double,
+    val amountPaise: Long,
     val merchant: String,
     val category: ExpenseCategory,
     val type: TransactionType,
     val source: String,
     val rawText: String,
-    val timestampMillis: Long
+    val timestampMillis: Long,
+    val note: String = ""
 )
 
 data class CategoryRule(
@@ -64,7 +69,7 @@ object DefaultRules {
         "restaurant" to ExpenseCategory.FOOD,
         "biryani" to ExpenseCategory.FOOD,
         "burger" to ExpenseCategory.FOOD,
-        // Groceries
+        // Grocery
         "blinkit" to ExpenseCategory.GROCERIES,
         "zepto" to ExpenseCategory.GROCERIES,
         "instamart" to ExpenseCategory.GROCERIES,
@@ -75,6 +80,20 @@ object DefaultRules {
         "supermarket" to ExpenseCategory.GROCERIES,
         "dairy" to ExpenseCategory.GROCERIES,
         "milk" to ExpenseCategory.GROCERIES,
+        // Dress & Apparel
+        "myntra" to ExpenseCategory.DRESS,
+        "ajio" to ExpenseCategory.DRESS,
+        "zudio" to ExpenseCategory.DRESS,
+        "westside" to ExpenseCategory.DRESS,
+        "h&m" to ExpenseCategory.DRESS,
+        "zara" to ExpenseCategory.DRESS,
+        "uniqlo" to ExpenseCategory.DRESS,
+        "pantaloons" to ExpenseCategory.DRESS,
+        "max fashion" to ExpenseCategory.DRESS,
+        "dress" to ExpenseCategory.DRESS,
+        "clothing" to ExpenseCategory.DRESS,
+        "apparel" to ExpenseCategory.DRESS,
+        "garment" to ExpenseCategory.DRESS,
         // Transport
         "uber" to ExpenseCategory.TRANSPORT,
         "ola" to ExpenseCategory.TRANSPORT,
@@ -111,8 +130,6 @@ object DefaultRules {
         // Shopping
         "amazon" to ExpenseCategory.SHOPPING,
         "flipkart" to ExpenseCategory.SHOPPING,
-        "myntra" to ExpenseCategory.SHOPPING,
-        "ajio" to ExpenseCategory.SHOPPING,
         "nykaa" to ExpenseCategory.SHOPPING,
         "meesho" to ExpenseCategory.SHOPPING,
         "croma" to ExpenseCategory.SHOPPING,

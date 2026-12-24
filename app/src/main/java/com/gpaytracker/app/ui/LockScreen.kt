@@ -41,7 +41,7 @@ object BiometricHelper {
     @Suppress("DEPRECATION")
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "Unlock GPay Auto Tracker",
+        title: String = "Unlock Expense",
         subtitle: String = "Confirm fingerprint, face, or screen lock",
         onStart: () -> Unit = {},
         onSuccess: () -> Unit,

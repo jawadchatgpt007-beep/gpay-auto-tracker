@@ -14,28 +14,24 @@ import androidx.core.content.ContextCompat
 import com.gpaytracker.app.MainActivity
 import com.gpaytracker.app.R
 import com.gpaytracker.app.data.Expense
+import com.gpaytracker.app.data.ExpenseCategory
+import com.gpaytracker.app.data.MoneyUtils
 import com.gpaytracker.app.data.TransactionType
-import java.text.NumberFormat
-import java.util.Locale
 
 object CaptureNotifier {
 
-    const val CHANNEL_ID = "expense_captured"
+    const val CHANNEL_ID = "expense_category_prompt"
     const val EXTRA_OPEN_EXPENSE_ID = "open_expense_id"
-
-    private val indianFormat = NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-        maximumFractionDigits = 2
-    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Captured Expenses",
-                NotificationManager.IMPORTANCE_LOW
+                "Expense Category Prompts",
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Quiet alert when a payment notification is automatically logged"
-                setShowBadge(false)
+                description = "Pop-up asking which category to assign to a newly logged payment"
+                setShowBadge(true)
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
@@ -56,39 +52,68 @@ object CaptureNotifier {
 
         ensureChannel(context)
 
-        val formattedAmount = "₹${indianFormat.format(expense.amount)}"
-        val title = if (expense.type == TransactionType.CREDIT) {
-            "Received $formattedAmount · ${expense.merchant}"
-        } else {
-            "Logged $formattedAmount → ${expense.merchant}"
-        }
-        val body = "Category: ${expense.category.displayName} · Tap to change"
+        val formattedAmount = MoneyUtils.formatInr(expense.amountPaise)
+        val notificationId = (expense.id and 0x7FFFFFFFL).toInt()
 
         val editIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_EXPENSE_ID, expense.id)
         }
-        val requestCode = (expense.id and 0x7FFFFFFFL).toInt()
-        val pendingIntent = PendingIntent.getActivity(
+        val contentPendingIntent = PendingIntent.getActivity(
             context,
-            requestCode,
+            notificationId,
             editIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val isCredit = expense.type == TransactionType.CREDIT
+        val title = if (isCredit) {
+            "Received $formattedAmount · ${expense.merchant}"
+        } else {
+            "Which category for $formattedAmount?"
+        }
+        val body = if (isCredit) {
+            "Saved as ${expense.category.displayName} · Tap to edit"
+        } else {
+            "${expense.merchant} (now ${expense.category.displayName}) · Tap a category or tap to see all"
+        }
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
             .setContentText(body)
-            .setContentIntent(pendingIntent)
-            .addAction(0, "Change", pendingIntent)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .build()
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+
+        if (!isCredit) {
+            val quickCategories = listOf(
+                ExpenseCategory.FOOD,
+                ExpenseCategory.GROCERIES,
+                ExpenseCategory.DRESS
+            )
+            quickCategories.forEachIndexed { idx, cat ->
+                val actionIntent = Intent(context, CategoryActionReceiver::class.java).apply {
+                    action = CategoryActionReceiver.ACTION_SET_CATEGORY
+                    putExtra(CategoryActionReceiver.EXTRA_EXPENSE_ID, expense.id)
+                    putExtra(CategoryActionReceiver.EXTRA_CATEGORY_NAME, cat.name)
+                    putExtra(CategoryActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                }
+                val actionPendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    notificationId * 10 + idx + 1,
+                    actionIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, cat.displayName, actionPendingIntent)
+            }
+        }
 
         try {
-            managerCompat.notify(requestCode, notification)
+            managerCompat.notify(notificationId, builder.build())
         } catch (_: SecurityException) {
             // Permission revoked mid-flight; ignore silently.
         }

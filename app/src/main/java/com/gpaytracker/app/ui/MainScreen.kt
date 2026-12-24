@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,24 +103,21 @@ import com.gpaytracker.app.data.CategoryRule
 import com.gpaytracker.app.data.Expense
 import com.gpaytracker.app.data.ExpenseCategory
 import com.gpaytracker.app.data.ExpenseDatabase
+import com.gpaytracker.app.data.MoneyUtils
 import com.gpaytracker.app.data.ThemeMode
 import com.gpaytracker.app.data.TransactionType
 import com.gpaytracker.app.parser.ExpenseParser
 import com.gpaytracker.app.service.CaptureNotifier
 import com.gpaytracker.app.service.UpiNotificationListener
 import com.gpaytracker.app.widget.ExpenseWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-
-private val indianFormat = NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-    maximumFractionDigits = 2
-}
-
-private fun formatInr(amount: Double): String = "₹${indianFormat.format(amount)}"
 
 private fun formatDate(millis: Long): String {
     val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN"))
@@ -158,6 +156,7 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     val expenses by db.expenses.collectAsState()
     val rules by db.rules.collectAsState()
@@ -178,20 +177,20 @@ fun MainScreen(
     var selectedYear by remember { mutableIntStateOf(currentYear) }
     var selectedMonth by remember { mutableIntStateOf(currentMonth) }
 
-    // Permission launcher for Android 13+ capture alerts
+    // Permission launcher for Android 13+ category pop-up notifications
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             settings.setCaptureAlertsEnabled(true)
-            Toast.makeText(context, "Instant capture alerts enabled", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Instant category pop-ups enabled", Toast.LENGTH_SHORT).show()
         } else {
             settings.setCaptureAlertsEnabled(false)
             Toast.makeText(context, "Notification permission denied", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Handle deep link from instant capture notification
+    // Handle deep link from instant category pop-up notification
     LaunchedEffect(pendingExpenseId, expenses) {
         if (pendingExpenseId != null) {
             val target = expenses.firstOrNull { it.id == pendingExpenseId }
@@ -202,12 +201,12 @@ fun MainScreen(
         }
     }
 
-    // Re-check notification access whenever user returns from Settings
+    // Load DB & re-check notification access off main thread on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notifEnabled = UpiNotificationListener.isNotificationAccessEnabled(context)
-                db.refreshAll()
+                scope.launch { db.refreshAllAsync() }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -220,7 +219,7 @@ fun MainScreen(
                 title = {
                     Text(
                         text = when (selectedTab) {
-                            0 -> "GPay Auto Tracker"
+                            0 -> "Expense"
                             1 -> "History"
                             2 -> "Category Rules"
                             else -> "Settings"
@@ -232,7 +231,7 @@ fun MainScreen(
                     if (selectedTab == 0 || selectedTab == 1) {
                         IconButton(onClick = {
                             onLeavingForSystemUi()
-                            shareCsvExport(context, db)
+                            scope.launch { shareCsvExport(context, db) }
                         }) {
                             Icon(Icons.Outlined.FileDownload, contentDescription = "Export CSV")
                         }
@@ -327,15 +326,19 @@ fun MainScreen(
                 2 -> RulesTab(
                     rules = rules,
                     onAddRule = { kw, cat ->
-                        val updated = db.addRuleAndRetag(kw, cat)
-                        val msg = if (updated > 0) {
-                            "Rule saved · Re-tagged $updated expense(s)"
-                        } else {
-                            "Rule saved for future expenses"
+                        scope.launch {
+                            val updated = db.addRuleAndRetagAsync(kw, cat)
+                            val msg = if (updated > 0) {
+                                "Rule saved · Re-tagged $updated expense(s)"
+                            } else {
+                                "Rule saved for future expenses"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     },
-                    onDeleteRule = { db.deleteRule(it.id) }
+                    onDeleteRule = { rule ->
+                        scope.launch { db.deleteRuleAsync(rule.id) }
+                    }
                 )
                 3 -> SettingsTab(
                     themeMode = themeMode,
@@ -393,10 +396,12 @@ fun MainScreen(
                     },
                     onExportCsv = {
                         onLeavingForSystemUi()
-                        shareCsvExport(context, db)
+                        scope.launch { shareCsvExport(context, db) }
                     },
                     onRefreshWidget = {
-                        ExpenseWidgetProvider.refreshAll(context)
+                        scope.launch(Dispatchers.IO) {
+                            ExpenseWidgetProvider.refreshAll(context)
+                        }
                         Toast.makeText(context, "Home widget refreshed", Toast.LENGTH_SHORT).show()
                     }
                 )
@@ -408,42 +413,50 @@ fun MainScreen(
         AddExpenseDialog(
             rules = rules,
             onDismiss = { showAddDialog = false },
-            onAddManual = { amount, merchant, type, category ->
-                val id = db.addExpense(
-                    Expense(
-                        amount = amount,
-                        merchant = merchant,
-                        category = category,
-                        type = type,
-                        source = "Manual",
-                        rawText = merchant,
-                        timestampMillis = System.currentTimeMillis()
-                    ),
-                    deduplicate = false
-                )
+            onAddManual = { amountPaise, merchant, type, category ->
                 showAddDialog = false
-                if (id > 0L) {
-                    Toast.makeText(context, "Saved ${formatInr(amount)} → ${category.displayName}", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    val id = db.addExpenseAsync(
+                        Expense(
+                            amountPaise = amountPaise,
+                            merchant = merchant,
+                            category = category,
+                            type = type,
+                            source = "Manual",
+                            rawText = merchant,
+                            timestampMillis = System.currentTimeMillis()
+                        ),
+                        deduplicate = false
+                    )
+                    if (id > 0L) {
+                        Toast.makeText(
+                            context,
+                            "Saved ${MoneyUtils.formatInr(amountPaise)} → ${category.displayName}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             },
             onAddFromNotification = { rawText ->
-                val saved = db.parseAndSave(rawText, source = "Test")
-                if (saved != null) {
-                    showAddDialog = false
-                    if (settings.isCaptureAlertsEnabled()) {
-                        CaptureNotifier.showCaptured(context, saved)
+                scope.launch {
+                    val saved = db.parseAndSaveAsync(rawText, source = "Test")
+                    if (saved != null) {
+                        showAddDialog = false
+                        if (settings.isCaptureAlertsEnabled()) {
+                            CaptureNotifier.showCaptured(context, saved)
+                        }
+                        Toast.makeText(
+                            context,
+                            "Saved ${MoneyUtils.formatInr(saved.amountPaise)} (${saved.merchant}) → ${saved.category.displayName}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Could not detect an expense. Try: Paid ₹250 to Zomato",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
-                    Toast.makeText(
-                        context,
-                        "Saved ${formatInr(saved.amount)} (${saved.merchant}) → ${saved.category.displayName}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        context,
-                        "Could not detect an expense. Try: Paid ₹250 to Zomato",
-                        Toast.LENGTH_LONG
-                    ).show()
                 }
             }
         )
@@ -454,19 +467,27 @@ fun MainScreen(
             expense = exp,
             onDismiss = { editingExpense = null },
             onUpdateCategory = { newCat, rememberRule ->
-                db.updateExpenseCategory(exp.id, newCat)
-                if (rememberRule && exp.type == TransactionType.DEBIT) {
-                    db.addRuleAndRetag(exp.merchant, newCat)
-                    Toast.makeText(context, "Always tagging \"${exp.merchant}\" as ${newCat.displayName}", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Updated to ${newCat.displayName}", Toast.LENGTH_SHORT).show()
-                }
                 editingExpense = null
+                scope.launch {
+                    db.updateExpenseCategoryAsync(exp.id, newCat)
+                    if (rememberRule && exp.type == TransactionType.DEBIT) {
+                        db.addRuleAndRetagAsync(exp.merchant, newCat)
+                        Toast.makeText(
+                            context,
+                            "Always tagging \"${exp.merchant}\" as ${newCat.displayName}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(context, "Updated to ${newCat.displayName}", Toast.LENGTH_SHORT).show()
+                    }
+                }
             },
             onDelete = {
-                db.deleteExpense(exp.id)
                 editingExpense = null
-                Toast.makeText(context, "Expense deleted", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    db.deleteExpenseAsync(exp.id)
+                    Toast.makeText(context, "Expense deleted", Toast.LENGTH_SHORT).show()
+                }
             }
         )
     }
@@ -488,20 +509,20 @@ private fun HomeTab(
     val monthExpenses = remember(expenses, selectedYear, selectedMonth) {
         expenses.filter { isInMonth(it.timestampMillis, selectedYear, selectedMonth) }
     }
-    val totalSpent = remember(monthExpenses) {
-        monthExpenses.filter { it.type == TransactionType.DEBIT }.sumOf { it.amount }
+    val totalSpentPaise = remember(monthExpenses) {
+        monthExpenses.filter { it.type == TransactionType.DEBIT }.sumOf { it.amountPaise }
     }
-    val totalReceived = remember(monthExpenses) {
-        monthExpenses.filter { it.type == TransactionType.CREDIT }.sumOf { it.amount }
+    val totalReceivedPaise = remember(monthExpenses) {
+        monthExpenses.filter { it.type == TransactionType.CREDIT }.sumOf { it.amountPaise }
     }
-    val todaySpent = remember(expenses) {
-        expenses.filter { it.type == TransactionType.DEBIT && isToday(it.timestampMillis) }.sumOf { it.amount }
+    val todaySpentPaise = remember(expenses) {
+        expenses.filter { it.type == TransactionType.DEBIT && isToday(it.timestampMillis) }.sumOf { it.amountPaise }
     }
     val categoryTotals = remember(monthExpenses) {
         monthExpenses
             .filter { it.type == TransactionType.DEBIT }
             .groupBy { it.category }
-            .mapValues { (_, list) -> list.sumOf { it.amount } }
+            .mapValues { (_, list) -> list.sumOf { it.amountPaise } }
             .entries
             .sortedByDescending { it.value }
     }
@@ -539,7 +560,7 @@ private fun HomeTab(
                             )
                         }
                         Text(
-                            text = "Allow notification access so this app automatically logs Google Pay, PhonePe, Paytm, and bank alerts offline on your phone.",
+                            text = "Allow notification access so Expense automatically logs UPI, bank, and SMS payment alerts offline on your phone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -590,7 +611,6 @@ private fun HomeTab(
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Month Switcher Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -621,7 +641,7 @@ private fun HomeTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = formatInr(totalSpent),
+                            text = MoneyUtils.formatInr(totalSpentPaise),
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -640,7 +660,7 @@ private fun HomeTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                formatInr(totalReceived),
+                                MoneyUtils.formatInr(totalReceivedPaise),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color(0xFF059669),
                                 fontWeight = FontWeight.SemiBold
@@ -654,7 +674,7 @@ private fun HomeTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    formatInr(todaySpent),
+                                    MoneyUtils.formatInr(todaySpentPaise),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -695,8 +715,12 @@ private fun HomeTab(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
-                        categoryTotals.take(5).forEach { (category, amount) ->
-                            val ratio = if (totalSpent > 0) (amount / totalSpent).toFloat() else 0f
+                        categoryTotals.take(5).forEach { (category, amountPaise) ->
+                            val ratio = if (totalSpentPaise > 0L) {
+                                (amountPaise.toDouble() / totalSpentPaise.toDouble()).toFloat()
+                            } else {
+                                0f
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -708,7 +732,7 @@ private fun HomeTab(
                                         fontWeight = FontWeight.Medium
                                     )
                                     Text(
-                                        "${formatInr(amount)} (${(ratio * 100).toInt()}%)",
+                                        "${MoneyUtils.formatInr(amountPaise)} (${(ratio * 100).toInt()}%)",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -769,7 +793,7 @@ private fun HomeTab(
                         )
                         Text(
                             if (isCurrentMonth) {
-                                "Make a GPay payment with Auto-Track on, or tap + to add/test a notification."
+                                "Make a UPI payment with Auto-Track on, or tap + to add/test a notification."
                             } else {
                                 "Use the arrows above to switch months."
                             },
@@ -1029,6 +1053,8 @@ private fun SettingsTab(
     onExportCsv: () -> Unit,
     onRefreshWidget: () -> Unit
 ) {
+    val context = LocalContext.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1082,15 +1108,15 @@ private fun SettingsTab(
                         fontWeight = FontWeight.SemiBold
                     )
                     SettingSwitchRow(
-                        title = "Also capture bank & SMS alerts",
-                        subtitle = "Catches UPI debit/credit alerts from any bank app or Messages",
+                        title = "Capture bank & SMS alerts",
+                        subtitle = "Only bank & SMS apps — chat apps like WhatsApp are blocked",
                         checked = listenAllApps,
                         onCheckedChange = onToggleListenAll
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     SettingSwitchRow(
-                        title = "Instant capture notification",
-                        subtitle = "Shows a quiet alert after logging so you can fix a category in 1 tap",
+                        title = "Instant category pop-up",
+                        subtitle = "Pops up after each payment asking Food, Grocery, Dress, or more",
                         checked = captureAlertsEnabled,
                         onCheckedChange = onToggleCaptureAlerts
                     )
@@ -1123,7 +1149,7 @@ private fun SettingsTab(
                     )
                     SettingSwitchRow(
                         title = "App Lock (Fingerprint / PIN)",
-                        subtitle = "Require fingerprint, face, or screen lock when opening the app",
+                        subtitle = "Require fingerprint, face, or screen lock when opening Expense",
                         checked = appLockEnabled,
                         onCheckedChange = onToggleAppLock
                     )
@@ -1149,7 +1175,7 @@ private fun SettingsTab(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "To add the widget: long-press your home screen → Widgets → GPay Auto Tracker.",
+                        "To add the widget: long-press your home screen → Widgets → Expense.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1173,7 +1199,6 @@ private fun SettingsTab(
 
         // Updates
         item {
-            val context = LocalContext.current
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -1206,7 +1231,7 @@ private fun SettingsTab(
 
         item {
             Text(
-                text = "GPay Auto Tracker v1.1.0 · Private & offline",
+                text = "Expense v1.2.0 · Private & offline",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -1249,7 +1274,7 @@ private fun ExpenseRow(
     onClick: () -> Unit
 ) {
     val isCredit = expense.type == TransactionType.CREDIT
-    val amountText = (if (isCredit) "+" else "−") + formatInr(expense.amount)
+    val amountText = (if (isCredit) "+" else "−") + MoneyUtils.formatInr(expense.amountPaise)
     val amountColor = if (isCredit) Color(0xFF059669) else MaterialTheme.colorScheme.onSurface
 
     Card(
@@ -1317,7 +1342,7 @@ private fun ExpenseRow(
 private fun AddExpenseDialog(
     rules: List<CategoryRule>,
     onDismiss: () -> Unit,
-    onAddManual: (Double, String, TransactionType, ExpenseCategory) -> Unit,
+    onAddManual: (Long, String, TransactionType, ExpenseCategory) -> Unit,
     onAddFromNotification: (String) -> Unit
 ) {
     var mode by remember { mutableIntStateOf(0) }
@@ -1330,6 +1355,7 @@ private fun AddExpenseDialog(
     val preview = remember(notifText, rules) {
         if (notifText.isBlank()) null else ExpenseParser.parse(notifText, rules, "Test")
     }
+    val manualPaise = remember(amountStr) { MoneyUtils.parseToPaise(amountStr) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1354,7 +1380,7 @@ private fun AddExpenseDialog(
                         value = notifText,
                         onValueChange = { notifText = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("GPay notification or bank SMS") },
+                        label = { Text("UPI notification or bank SMS") },
                         placeholder = { Text("Paid ₹340 to Zomato via UPI") },
                         minLines = 3,
                         shape = RoundedCornerShape(12.dp)
@@ -1378,7 +1404,7 @@ private fun AddExpenseDialog(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "${formatInr(preview.amount)} · ${preview.merchant} → ${preview.category.displayName}",
+                                    text = "${MoneyUtils.formatInr(preview.amountPaise)} · ${preview.merchant} → ${preview.category.displayName}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -1392,7 +1418,7 @@ private fun AddExpenseDialog(
                         listOf(
                             "Paid ₹340 to Zomato via UPI",
                             "Sent ₹685 to Blinkit",
-                            "Received ₹1500 from Rahul Sharma"
+                            "Paid ₹999 to Zudio (₹100 discount applied)"
                         ).forEach { sample ->
                             FilterChip(
                                 selected = false,
@@ -1456,17 +1482,14 @@ private fun AddExpenseDialog(
                 onClick = {
                     if (mode == 0) {
                         onAddFromNotification(notifText)
-                    } else {
-                        val amt = amountStr.toDoubleOrNull()
-                        if (amt != null && amt > 0.0) {
-                            val cleanMerchant = merchant.trim().ifEmpty {
-                                if (type == TransactionType.CREDIT) "Received" else "Expense"
-                            }
-                            onAddManual(amt, cleanMerchant, type, category)
+                    } else if (manualPaise != null && manualPaise > 0L) {
+                        val cleanMerchant = merchant.trim().ifEmpty {
+                            if (type == TransactionType.CREDIT) "Received" else "Expense"
                         }
+                        onAddManual(manualPaise, cleanMerchant, type, category)
                     }
                 },
-                enabled = if (mode == 0) notifText.isNotBlank() else (amountStr.toDoubleOrNull() ?: 0.0) > 0.0
+                enabled = if (mode == 0) notifText.isNotBlank() else (manualPaise ?: 0L) > 0L
             ) {
                 Text("Save")
             }
@@ -1493,7 +1516,7 @@ private fun EditExpenseDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "${formatInr(expense.amount)} · ${expense.source} · ${formatDate(expense.timestampMillis)}",
+                    "${MoneyUtils.formatInr(expense.amountPaise)} · ${expense.source} · ${formatDate(expense.timestampMillis)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1569,22 +1592,23 @@ private fun openLatestRelease(context: Context) {
     }
 }
 
-private fun shareCsvExport(context: Context, db: ExpenseDatabase) {
+private suspend fun shareCsvExport(context: Context, db: ExpenseDatabase) {
     try {
-        val csv = db.exportCsv()
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportDir, "gpay_expenses.csv")
-        file.writeText(csv)
-
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
+        val csv = db.exportCsvAsync()
+        val uri = withContext(Dispatchers.IO) {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(exportDir, "expense_export.csv")
+            file.writeText(csv)
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "GPay Auto Tracker Expenses")
+            putExtra(Intent.EXTRA_SUBJECT, "Expense Export")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Export expenses CSV"))

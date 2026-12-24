@@ -34,6 +34,11 @@
             </intent-filter>
         </service>
 
+        <!-- Handles 1-tap Food/Grocery/Dress buttons from the expense pop-up -->
+        <receiver
+            android:name=".service.CategoryActionReceiver"
+            android:exported="false" />
+
         <!-- Home screen widget showing Today & This month spend -->
         <receiver
             android:name=".widget.ExpenseWidgetProvider"

@@ -7,9 +7,11 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.gpaytracker.app.parser.DuplicateMatcher
 import com.gpaytracker.app.parser.ExpenseParser
 import com.gpaytracker.app.widget.ExpenseWidgetProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -28,22 +30,19 @@ class ExpenseDatabase private constructor(context: Context) :
 
     private val lock = Any()
 
-    init {
-        refreshAll()
-    }
-
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE $TABLE_EXPENSES (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                amount REAL NOT NULL,
+                amount_paise INTEGER NOT NULL,
                 merchant TEXT NOT NULL,
                 category TEXT NOT NULL,
                 type TEXT NOT NULL,
                 source TEXT NOT NULL,
                 raw_text TEXT NOT NULL,
-                timestamp_millis INTEGER NOT NULL
+                timestamp_millis INTEGER NOT NULL,
+                note TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -56,28 +55,132 @@ class ExpenseDatabase private constructor(context: Context) :
             )
             """.trimIndent()
         )
+        createBudgetsTable(db)
         seedDefaultRules(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future migrations go here
+        if (oldVersion < 2) {
+            migrateV1ToV2(db)
+        }
     }
 
-    private fun seedDefaultRules(db: SQLiteDatabase) {
+    /**
+     * Migrates v1 schema (`amount REAL`) to v2 schema:
+     * - Replaces `amount REAL` with exact integer `amount_paise INTEGER` (ROUND(amount * 100)).
+     * - Adds `note TEXT NOT NULL DEFAULT ''`.
+     * - Creates `budgets` table for future monthly budgets.
+     * - Ensures new default rules (like Dress) are seeded without removing user rules.
+     */
+    private fun migrateV1ToV2(db: SQLiteDatabase) {
         db.beginTransaction()
         try {
-            for ((keyword, category) in DefaultRules.items) {
-                val values = ContentValues().apply {
-                    put("keyword", keyword.lowercase(Locale.ROOT))
-                    put("category", category.name)
-                }
-                db.insertWithOnConflict(TABLE_RULES, null, values, SQLiteDatabase.CONFLICT_IGNORE)
-            }
+            db.execSQL(
+                """
+                CREATE TABLE ${TABLE_EXPENSES}_v2 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    amount_paise INTEGER NOT NULL,
+                    merchant TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    raw_text TEXT NOT NULL,
+                    timestamp_millis INTEGER NOT NULL,
+                    note TEXT NOT NULL DEFAULT ''
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO ${TABLE_EXPENSES}_v2 (
+                    id, amount_paise, merchant, category, type, source, raw_text, timestamp_millis, note
+                )
+                SELECT
+                    id,
+                    CAST(ROUND(amount * 100.0) AS INTEGER),
+                    merchant,
+                    category,
+                    type,
+                    source,
+                    raw_text,
+                    timestamp_millis,
+                    ''
+                FROM $TABLE_EXPENSES
+                """.trimIndent()
+            )
+            db.execSQL("DROP TABLE $TABLE_EXPENSES")
+            db.execSQL("ALTER TABLE ${TABLE_EXPENSES}_v2 RENAME TO $TABLE_EXPENSES")
+            createBudgetsTable(db)
+            seedDefaultRules(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
     }
+
+    private fun createBudgetsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_BUDGETS (
+                month_key TEXT PRIMARY KEY,
+                limit_paise INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun seedDefaultRules(db: SQLiteDatabase) {
+        for ((keyword, category) in DefaultRules.items) {
+            val values = ContentValues().apply {
+                put("keyword", keyword.lowercase(Locale.ROOT))
+                put("category", category.name)
+            }
+            db.insertWithOnConflict(TABLE_RULES, null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    // --- Coroutine (off main thread) API ---
+
+    suspend fun refreshAllAsync() = withContext(Dispatchers.IO) {
+        refreshAll()
+    }
+
+    suspend fun addExpenseAsync(expense: Expense, deduplicate: Boolean = true): Long =
+        withContext(Dispatchers.IO) {
+            addExpense(expense, deduplicate)
+        }
+
+    suspend fun updateExpenseCategoryAsync(id: Long, newCategory: ExpenseCategory) =
+        withContext(Dispatchers.IO) {
+            updateExpenseCategory(id, newCategory)
+        }
+
+    suspend fun deleteExpenseAsync(id: Long) = withContext(Dispatchers.IO) {
+        deleteExpense(id)
+    }
+
+    suspend fun addRuleAndRetagAsync(keyword: String, category: ExpenseCategory): Int =
+        withContext(Dispatchers.IO) {
+            addRuleAndRetag(keyword, category)
+        }
+
+    suspend fun deleteRuleAsync(id: Long) = withContext(Dispatchers.IO) {
+        deleteRule(id)
+    }
+
+    suspend fun parseAndSaveAsync(
+        rawText: String,
+        source: String,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): Expense? = withContext(Dispatchers.IO) {
+        parseAndSave(rawText, source, timestampMillis)
+    }
+
+    suspend fun exportCsvAsync(): String = withContext(Dispatchers.IO) {
+        exportCsv()
+    }
+
+    // --- Synchronous DB operations (call from background threads) ---
 
     fun refreshAll() {
         synchronized(lock) {
@@ -98,19 +201,20 @@ class ExpenseDatabase private constructor(context: Context) :
             "timestamp_millis DESC, id DESC"
         ).use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow("id")
-            val amountCol = cursor.getColumnIndexOrThrow("amount")
+            val amountCol = cursor.getColumnIndexOrThrow("amount_paise")
             val merchantCol = cursor.getColumnIndexOrThrow("merchant")
             val catCol = cursor.getColumnIndexOrThrow("category")
             val typeCol = cursor.getColumnIndexOrThrow("type")
             val sourceCol = cursor.getColumnIndexOrThrow("source")
             val rawCol = cursor.getColumnIndexOrThrow("raw_text")
             val timeCol = cursor.getColumnIndexOrThrow("timestamp_millis")
+            val noteCol = cursor.getColumnIndexOrThrow("note")
 
             while (cursor.moveToNext()) {
                 list.add(
                     Expense(
                         id = cursor.getLong(idCol),
-                        amount = cursor.getDouble(amountCol),
+                        amountPaise = cursor.getLong(amountCol),
                         merchant = cursor.getString(merchantCol),
                         category = ExpenseCategory.fromName(cursor.getString(catCol)),
                         type = if (cursor.getString(typeCol) == TransactionType.CREDIT.name) {
@@ -120,7 +224,8 @@ class ExpenseDatabase private constructor(context: Context) :
                         },
                         source = cursor.getString(sourceCol),
                         rawText = cursor.getString(rawCol),
-                        timestampMillis = cursor.getLong(timeCol)
+                        timestampMillis = cursor.getLong(timeCol),
+                        note = cursor.getString(noteCol) ?: ""
                     )
                 )
             }
@@ -159,18 +264,42 @@ class ExpenseDatabase private constructor(context: Context) :
         loadRulesLocked()
     }
 
-    /**
-     * Inserts a new expense. Uses [DuplicateMatcher] to avoid merging back-to-back
-     * identical payments from the same app while still filtering cross-source duplicates
-     * (e.g., GPay + bank SMS arriving within 90s).
-     */
+    fun getExpenseById(id: Long): Expense? = synchronized(lock) {
+        readableDatabase.query(
+            TABLE_EXPENSES,
+            null,
+            "id = ?",
+            arrayOf(id.toString()),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            Expense(
+                id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                amountPaise = cursor.getLong(cursor.getColumnIndexOrThrow("amount_paise")),
+                merchant = cursor.getString(cursor.getColumnIndexOrThrow("merchant")),
+                category = ExpenseCategory.fromName(cursor.getString(cursor.getColumnIndexOrThrow("category"))),
+                type = if (cursor.getString(cursor.getColumnIndexOrThrow("type")) == TransactionType.CREDIT.name) {
+                    TransactionType.CREDIT
+                } else {
+                    TransactionType.DEBIT
+                },
+                source = cursor.getString(cursor.getColumnIndexOrThrow("source")),
+                rawText = cursor.getString(cursor.getColumnIndexOrThrow("raw_text")),
+                timestampMillis = cursor.getLong(cursor.getColumnIndexOrThrow("timestamp_millis")),
+                note = cursor.getString(cursor.getColumnIndexOrThrow("note")) ?: ""
+            )
+        }
+    }
+
     fun addExpense(expense: Expense, deduplicate: Boolean = true): Long {
         val rowId = synchronized(lock) {
             if (deduplicate) {
                 val windowStart = expense.timestampMillis - DuplicateMatcher.CROSS_SOURCE_WINDOW_MS
                 val windowEnd = expense.timestampMillis + DuplicateMatcher.CROSS_SOURCE_WINDOW_MS
                 val incoming = DuplicateMatcher.Candidate(
-                    amount = expense.amount,
+                    amountPaise = expense.amountPaise,
                     type = expense.type,
                     source = expense.source,
                     rawText = expense.rawText,
@@ -178,7 +307,7 @@ class ExpenseDatabase private constructor(context: Context) :
                 )
                 val isDup = readableDatabase.query(
                     TABLE_EXPENSES,
-                    arrayOf("amount", "type", "source", "raw_text", "timestamp_millis"),
+                    arrayOf("amount_paise", "type", "source", "raw_text", "timestamp_millis"),
                     "type = ? AND timestamp_millis BETWEEN ? AND ?",
                     arrayOf(expense.type.name, windowStart.toString(), windowEnd.toString()),
                     null,
@@ -188,7 +317,7 @@ class ExpenseDatabase private constructor(context: Context) :
                     var found = false
                     while (cursor.moveToNext()) {
                         val existing = DuplicateMatcher.Candidate(
-                            amount = cursor.getDouble(0),
+                            amountPaise = cursor.getLong(0),
                             type = if (cursor.getString(1) == TransactionType.CREDIT.name) {
                                 TransactionType.CREDIT
                             } else {
@@ -209,13 +338,14 @@ class ExpenseDatabase private constructor(context: Context) :
             }
 
             val values = ContentValues().apply {
-                put("amount", expense.amount)
+                put("amount_paise", expense.amountPaise)
                 put("merchant", expense.merchant)
                 put("category", expense.category.name)
                 put("type", expense.type.name)
                 put("source", expense.source)
                 put("raw_text", expense.rawText)
                 put("timestamp_millis", expense.timestampMillis)
+                put("note", expense.note)
             }
             val id = writableDatabase.insert(TABLE_EXPENSES, null, values)
             _expenses.value = loadExpensesLocked()
@@ -251,7 +381,7 @@ class ExpenseDatabase private constructor(context: Context) :
         val clean = keyword.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return 0
 
-        val count = synchronized(lock) {
+        return synchronized(lock) {
             val values = ContentValues().apply {
                 put("keyword", clean)
                 put("category", category.name)
@@ -283,7 +413,6 @@ class ExpenseDatabase private constructor(context: Context) :
             _expenses.value = loadExpensesLocked()
             updatedCount
         }
-        return count
     }
 
     fun deleteRule(id: Long) {
@@ -297,7 +426,7 @@ class ExpenseDatabase private constructor(context: Context) :
         val currentRules = getRulesSnapshot()
         val parsed = ExpenseParser.parse(rawText, currentRules, source) ?: return null
         val expense = Expense(
-            amount = parsed.amount,
+            amountPaise = parsed.amountPaise,
             merchant = parsed.merchant,
             category = parsed.category,
             type = parsed.type,
@@ -309,24 +438,24 @@ class ExpenseDatabase private constructor(context: Context) :
         return if (rowId > 0L) expense.copy(id = rowId) else null
     }
 
-    /** Returns (todaySpent, currentMonthSpent) for debit transactions. */
-    fun getWidgetTotals(): Pair<Double, Double> {
+    /** Returns (todaySpentPaise, currentMonthSpentPaise) for debit transactions. */
+    fun getWidgetTotalsPaise(): Pair<Long, Long> {
         val list = synchronized(lock) { loadExpensesLocked() }
         val now = Calendar.getInstance()
         val curYear = now.get(Calendar.YEAR)
         val curMonth = now.get(Calendar.MONTH)
         val curDay = now.get(Calendar.DAY_OF_YEAR)
 
-        var today = 0.0
-        var month = 0.0
+        var today = 0L
+        var month = 0L
         val cal = Calendar.getInstance()
         for (e in list) {
             if (e.type != TransactionType.DEBIT) continue
             cal.timeInMillis = e.timestampMillis
             if (cal.get(Calendar.YEAR) == curYear && cal.get(Calendar.MONTH) == curMonth) {
-                month += e.amount
+                month += e.amountPaise
                 if (cal.get(Calendar.DAY_OF_YEAR) == curDay) {
-                    today += e.amount
+                    today += e.amountPaise
                 }
             }
         }
@@ -340,14 +469,15 @@ class ExpenseDatabase private constructor(context: Context) :
         val snapshot = _expenses.value
         for (e in snapshot) {
             val date = df.format(Date(e.timestampMillis))
+            val noteText = e.note.ifBlank { e.rawText.replace('\n', ' ') }
             val fields = listOf(
                 date,
                 e.merchant,
                 e.type.name,
-                String.format(Locale.US, "%.2f", e.amount),
+                MoneyUtils.toPlainDecimal(e.amountPaise),
                 e.category.displayName,
                 e.source,
-                e.rawText.replace('\n', ' ')
+                noteText
             )
             sb.appendLine(fields.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
         }
@@ -356,9 +486,10 @@ class ExpenseDatabase private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "gpay_auto_tracker.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_EXPENSES = "expenses"
         private const val TABLE_RULES = "category_rules"
+        private const val TABLE_BUDGETS = "budgets"
 
         @Volatile
         private var INSTANCE: ExpenseDatabase? = null

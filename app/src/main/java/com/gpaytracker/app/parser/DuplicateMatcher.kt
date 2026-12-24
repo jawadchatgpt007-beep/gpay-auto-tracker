@@ -2,11 +2,10 @@ package com.gpaytracker.app.parser
 
 import com.gpaytracker.app.data.TransactionType
 import java.util.Locale
-import kotlin.math.abs
 
 /**
- * Smarter duplicate detection for UPI notifications:
- * - Cross-source (e.g., GPay + bank SMS) within 90s with same type & amount -> duplicate.
+ * Smarter duplicate detection for UPI notifications using exact integer paise:
+ * - Cross-source (e.g., GPay + bank SMS) within 90s with same type & amountPaise -> duplicate.
  * - Same source with identical normalized text within 15s (re-posted alert) -> duplicate.
  * - Back-to-back identical payments from the same app spaced >15s apart -> NOT duplicate.
  */
@@ -16,7 +15,7 @@ object DuplicateMatcher {
     const val SAME_SOURCE_REPOST_WINDOW_MS = 15_000L
 
     data class Candidate(
-        val amount: Double,
+        val amountPaise: Long,
         val type: TransactionType,
         val source: String,
         val rawText: String,
@@ -25,9 +24,9 @@ object DuplicateMatcher {
 
     fun isDuplicate(incoming: Candidate, existing: Candidate): Boolean {
         if (incoming.type != existing.type) return false
-        if (abs(incoming.amount - existing.amount) >= 0.01) return false
+        if (incoming.amountPaise != existing.amountPaise) return false
 
-        val timeDiff = abs(incoming.timestampMillis - existing.timestampMillis)
+        val timeDiff = kotlin.math.abs(incoming.timestampMillis - existing.timestampMillis)
         val sameSource = incoming.source.equals(existing.source, ignoreCase = true)
 
         return if (!sameSource) {

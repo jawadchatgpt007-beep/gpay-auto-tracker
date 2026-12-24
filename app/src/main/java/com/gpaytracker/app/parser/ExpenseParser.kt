@@ -2,11 +2,12 @@ package com.gpaytracker.app.parser
 
 import com.gpaytracker.app.data.CategoryRule
 import com.gpaytracker.app.data.ExpenseCategory
+import com.gpaytracker.app.data.MoneyUtils
 import com.gpaytracker.app.data.TransactionType
 import java.util.Locale
 
 data class ParsedTransaction(
-    val amount: Double,
+    val amountPaise: Long,
     val merchant: String,
     val type: TransactionType,
     val category: ExpenseCategory
@@ -19,14 +20,21 @@ object ExpenseParser {
         RegexOption.IGNORE_CASE
     )
 
-    private val ignoreKeywords = listOf(
+    // Always ignore non-transaction messages (OTPs, failures, collect requests, reminders).
+    private val hardIgnoreKeywords = listOf(
         "otp", "one time password", "verification code", "secret code",
-        "get up to", "win up to", "flat ₹", "flat rs", "cashback offer",
-        "scratch card", "reward unlocked", "offer ends", "discount",
         "failed", "declined", "unsuccessful", "not completed",
         "requesting ₹", "requesting rs", "requested ₹", "requested rs",
         "has requested", "collect request", "bill is due", "due on",
-        "minimum due", "reminder:"
+        "minimum due", "reminder:", "scratch card", "reward unlocked"
+    )
+
+    // Narrow promo phrases that should be ignored unless there is a clear completed transaction.
+    private val promoKeywords = listOf(
+        "get up to", "win up to", "flat ₹", "flat rs", "cashback offer",
+        "offer ends", "use code", "promo code", "coupon code",
+        "% off", "% discount", "discount coupon", "get discount",
+        "extra discount", "grab now", "shop now"
     )
 
     private val debitSignals = Regex(
@@ -39,18 +47,25 @@ object ExpenseParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val completedTransactionSignals = Regex(
+        """\b(debited|credited|upi ref|ref no|utr|txn id|paid to|sent to|paid you|received from|purchase at|a/c)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val merchantPatterns = listOf(
         // "Rahul Sharma paid you ₹500"
         Regex("""^([A-Za-z0-9&._' -]+?)\s+paid\s+you\b""", RegexOption.IGNORE_CASE),
         // "to VPA airtelprepaid@paytm", "to Swiggy via Google Pay"
-        Regex("""\b(?:to|from)\s+(?:vpa\s+|upi/)?([A-Za-z0-9@&._' -]+?)(?:\s+(?:via|on|for|using|ref|upi|avl|with|info|a/c|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:to|from)\s+(?:vpa\s+|upi/)?([A-Za-z0-9@&._' -]+?)(?:\s+(?:via|on|for|using|ref|upi|avl|with|info|a/c|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
         // "at MYNTRA DESIGNS on 24-12-26"
-        Regex("""\bat\s+([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|for|using|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
+        Regex("""\bat\s+([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|for|using|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
         // "for UPI/zomato@okaxis"
-        Regex("""\bfor\s+(?:vpa\s+|upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|avl|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
+        Regex("""\bfor\s+(?:vpa\s+|upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|avl|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE),
         // "by UPI/RAHUL SHARMA"
-        Regex("""\bby\s+(?:upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|avl|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE)
+        Regex("""\bby\s+(?:upi/)([A-Za-z0-9@&._' -]+?)(?:\s+(?:on|via|ref|avl|after|\(|$)|[.,;]|$)""", RegexOption.IGNORE_CASE)
     )
+
+    private const val MAX_AMOUNT_PAISE = 1_000_000_000L // ₹1,00,00,000.00
 
     fun parse(
         rawText: String,
@@ -61,7 +76,11 @@ object ExpenseParser {
         if (text.length < 6) return null
 
         val lower = text.lowercase(Locale.ROOT)
-        if (ignoreKeywords.any { lower.contains(it) }) return null
+        if (hardIgnoreKeywords.any { lower.contains(it) }) return null
+
+        val isPromo = promoKeywords.any { lower.contains(it) }
+        val isCompletedTxn = completedTransactionSignals.containsMatchIn(text)
+        if (isPromo && !isCompletedTxn) return null
 
         val hasDebit = debitSignals.containsMatchIn(text)
         val hasCredit = creditSignals.containsMatchIn(text)
@@ -77,9 +96,8 @@ object ExpenseParser {
         }
 
         val amountMatch = amountRegex.find(text) ?: return null
-        val amountStr = amountMatch.groupValues[1].replace(",", "")
-        val amount = amountStr.toDoubleOrNull() ?: return null
-        if (amount <= 0.0 || amount > 10_000_000.0) return null
+        val amountPaise = MoneyUtils.parseToPaise(amountMatch.groupValues[1]) ?: return null
+        if (amountPaise <= 0L || amountPaise > MAX_AMOUNT_PAISE) return null
 
         var merchant = extractMerchant(text)
         if (merchant.isBlank()) {
@@ -88,7 +106,7 @@ object ExpenseParser {
 
         val category = categorize(merchant, text, type, rules)
         return ParsedTransaction(
-            amount = amount,
+            amountPaise = amountPaise,
             merchant = merchant,
             type = type,
             category = category
@@ -128,7 +146,6 @@ object ExpenseParser {
     }
 
     private fun toCleanTitle(raw: String): String {
-        // Keep mixed-case merchant names (e.g. "Zomato", "PhonePe") as-is; format all-caps or all-lower nicely.
         val isAllUpper = raw == raw.uppercase(Locale.ROOT) && raw.any { it.isLetter() }
         val isAllLower = raw == raw.lowercase(Locale.ROOT) && raw.any { it.isLetter() }
         if (!isAllUpper && !isAllLower) return raw
