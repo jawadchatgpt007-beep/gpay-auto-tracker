@@ -1,9 +1,14 @@
 package com.gpaytracker.app.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.History
@@ -36,6 +43,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -66,6 +74,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,16 +91,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.gpaytracker.app.data.AppSettings
 import com.gpaytracker.app.data.CategoryRule
 import com.gpaytracker.app.data.Expense
 import com.gpaytracker.app.data.ExpenseCategory
 import com.gpaytracker.app.data.ExpenseDatabase
+import com.gpaytracker.app.data.ThemeMode
 import com.gpaytracker.app.data.TransactionType
 import com.gpaytracker.app.parser.ExpenseParser
+import com.gpaytracker.app.service.CaptureNotifier
 import com.gpaytracker.app.service.UpiNotificationListener
+import com.gpaytracker.app.widget.ExpenseWidgetProvider
 import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -110,29 +125,81 @@ private fun formatDate(millis: Long): String {
     return sdf.format(Date(millis))
 }
 
-private fun isCurrentMonth(millis: Long): Boolean {
+private fun formatMonthYear(year: Int, monthZeroBased: Int): String {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, monthZeroBased)
+        set(Calendar.DAY_OF_MONTH, 1)
+    }
+    return SimpleDateFormat("MMMM yyyy", Locale("en", "IN")).format(cal.time)
+}
+
+private fun isInMonth(millis: Long, year: Int, monthZeroBased: Int): Boolean {
+    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    return cal.get(Calendar.YEAR) == year && cal.get(Calendar.MONTH) == monthZeroBased
+}
+
+private fun isToday(millis: Long): Boolean {
     val now = Calendar.getInstance()
     val cal = Calendar.getInstance().apply { timeInMillis = millis }
     return now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
-        now.get(Calendar.MONTH) == cal.get(Calendar.MONTH)
+        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(db: ExpenseDatabase) {
+fun MainScreen(
+    db: ExpenseDatabase,
+    settings: AppSettings,
+    pendingExpenseId: Long?,
+    onPendingExpenseHandled: () -> Unit,
+    onLeavingForSystemUi: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val expenses by db.expenses.collectAsState()
     val rules by db.rules.collectAsState()
+    val themeMode by settings.themeMode.collectAsState()
+    val listenAllApps by settings.listenAllApps.collectAsState()
+    val captureAlertsEnabled by settings.captureAlertsEnabled.collectAsState()
+    val appLockEnabled by settings.appLockEnabled.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var notifEnabled by remember { mutableStateOf(UpiNotificationListener.isNotificationAccessEnabled(context)) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<Expense?>(null) }
 
-    val prefs = remember { context.getSharedPreferences(UpiNotificationListener.PREFS_NAME, Context.MODE_PRIVATE) }
-    var listenAllApps by remember { mutableStateOf(prefs.getBoolean(UpiNotificationListener.KEY_LISTEN_ALL_APPS, true)) }
+    // Month switcher state (default: current month)
+    val todayCal = remember { Calendar.getInstance() }
+    val currentYear = todayCal.get(Calendar.YEAR)
+    val currentMonth = todayCal.get(Calendar.MONTH)
+    var selectedYear by remember { mutableIntStateOf(currentYear) }
+    var selectedMonth by remember { mutableIntStateOf(currentMonth) }
+
+    // Permission launcher for Android 13+ capture alerts
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            settings.setCaptureAlertsEnabled(true)
+            Toast.makeText(context, "Instant capture alerts enabled", Toast.LENGTH_SHORT).show()
+        } else {
+            settings.setCaptureAlertsEnabled(false)
+            Toast.makeText(context, "Notification permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Handle deep link from instant capture notification
+    LaunchedEffect(pendingExpenseId, expenses) {
+        if (pendingExpenseId != null) {
+            val target = expenses.firstOrNull { it.id == pendingExpenseId }
+            if (target != null) {
+                editingExpense = target
+                onPendingExpenseHandled()
+            }
+        }
+    }
 
     // Re-check notification access whenever user returns from Settings
     DisposableEffect(lifecycleOwner) {
@@ -154,14 +221,18 @@ fun MainScreen(db: ExpenseDatabase) {
                         text = when (selectedTab) {
                             0 -> "GPay Auto Tracker"
                             1 -> "History"
-                            else -> "Category Rules"
+                            2 -> "Category Rules"
+                            else -> "Settings"
                         },
                         fontWeight = FontWeight.SemiBold
                     )
                 },
                 actions = {
-                    if (selectedTab != 2) {
-                        IconButton(onClick = { shareCsvExport(context, db) }) {
+                    if (selectedTab == 0 || selectedTab == 1) {
+                        IconButton(onClick = {
+                            onLeavingForSystemUi()
+                            shareCsvExport(context, db)
+                        }) {
                             Icon(Icons.Outlined.FileDownload, contentDescription = "Export CSV")
                         }
                     }
@@ -191,10 +262,16 @@ fun MainScreen(db: ExpenseDatabase) {
                     icon = { Icon(Icons.Outlined.Rule, contentDescription = "Rules") },
                     label = { Text("Rules") }
                 )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
+                    label = { Text("Settings") }
+                )
             }
         },
         floatingActionButton = {
-            if (selectedTab != 2) {
+            if (selectedTab == 0 || selectedTab == 1) {
                 FloatingActionButton(
                     onClick = { showAddDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -213,8 +290,32 @@ fun MainScreen(db: ExpenseDatabase) {
             when (selectedTab) {
                 0 -> HomeTab(
                     expenses = expenses,
+                    selectedYear = selectedYear,
+                    selectedMonth = selectedMonth,
+                    isCurrentMonth = selectedYear == currentYear && selectedMonth == currentMonth,
+                    onPrevMonth = {
+                        if (selectedMonth == 0) {
+                            selectedMonth = 11
+                            selectedYear -= 1
+                        } else {
+                            selectedMonth -= 1
+                        }
+                    },
+                    onNextMonth = {
+                        if (!(selectedYear == currentYear && selectedMonth == currentMonth)) {
+                            if (selectedMonth == 11) {
+                                selectedMonth = 0
+                                selectedYear += 1
+                            } else {
+                                selectedMonth += 1
+                            }
+                        }
+                    },
                     notifEnabled = notifEnabled,
-                    onEnableAccess = { openNotificationSettings(context) },
+                    onEnableAccess = {
+                        onLeavingForSystemUi()
+                        openNotificationSettings(context)
+                    },
                     onExpenseClick = { editingExpense = it },
                     onSeeAll = { selectedTab = 1 }
                 )
@@ -224,13 +325,6 @@ fun MainScreen(db: ExpenseDatabase) {
                 )
                 2 -> RulesTab(
                     rules = rules,
-                    listenAllApps = listenAllApps,
-                    notifEnabled = notifEnabled,
-                    onToggleListenAll = { enabled ->
-                        listenAllApps = enabled
-                        prefs.edit().putBoolean(UpiNotificationListener.KEY_LISTEN_ALL_APPS, enabled).apply()
-                    },
-                    onEnableAccess = { openNotificationSettings(context) },
                     onAddRule = { kw, cat ->
                         val updated = db.addRuleAndRetag(kw, cat)
                         val msg = if (updated > 0) {
@@ -242,6 +336,69 @@ fun MainScreen(db: ExpenseDatabase) {
                     },
                     onDeleteRule = { db.deleteRule(it.id) }
                 )
+                3 -> SettingsTab(
+                    themeMode = themeMode,
+                    onThemeChange = { settings.setThemeMode(it) },
+                    notifEnabled = notifEnabled,
+                    onManageNotifAccess = {
+                        onLeavingForSystemUi()
+                        openNotificationSettings(context)
+                    },
+                    listenAllApps = listenAllApps,
+                    onToggleListenAll = { settings.setListenAllApps(it) },
+                    captureAlertsEnabled = captureAlertsEnabled,
+                    onToggleCaptureAlerts = { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                onLeavingForSystemUi()
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                return@SettingsTab
+                            }
+                        }
+                        settings.setCaptureAlertsEnabled(enabled)
+                    },
+                    appLockEnabled = appLockEnabled,
+                    onToggleAppLock = { enabled ->
+                        if (enabled && !BiometricHelper.canAuthenticate(context)) {
+                            Toast.makeText(
+                                context,
+                                "Set up fingerprint or screen lock on your phone first",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@SettingsTab
+                        }
+                        val activity = context as? FragmentActivity
+                        if (enabled && activity != null) {
+                            BiometricHelper.authenticate(
+                                activity = activity,
+                                title = "Enable App Lock",
+                                subtitle = "Confirm to protect your expenses",
+                                onStart = { onLeavingForSystemUi() },
+                                onSuccess = {
+                                    settings.setAppLockEnabled(true)
+                                    Toast.makeText(context, "App Lock enabled", Toast.LENGTH_SHORT).show()
+                                },
+                                onError = { err ->
+                                    Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        } else {
+                            settings.setAppLockEnabled(enabled)
+                        }
+                    },
+                    onExportCsv = {
+                        onLeavingForSystemUi()
+                        shareCsvExport(context, db)
+                    },
+                    onRefreshWidget = {
+                        ExpenseWidgetProvider.refreshAll(context)
+                        Toast.makeText(context, "Home widget refreshed", Toast.LENGTH_SHORT).show()
+                    }
+                )
             }
         }
     }
@@ -251,7 +408,7 @@ fun MainScreen(db: ExpenseDatabase) {
             rules = rules,
             onDismiss = { showAddDialog = false },
             onAddManual = { amount, merchant, type, category ->
-                db.addExpense(
+                val id = db.addExpense(
                     Expense(
                         amount = amount,
                         merchant = merchant,
@@ -264,12 +421,17 @@ fun MainScreen(db: ExpenseDatabase) {
                     deduplicate = false
                 )
                 showAddDialog = false
-                Toast.makeText(context, "Saved ${formatInr(amount)} → ${category.displayName}", Toast.LENGTH_SHORT).show()
+                if (id > 0L) {
+                    Toast.makeText(context, "Saved ${formatInr(amount)} → ${category.displayName}", Toast.LENGTH_SHORT).show()
+                }
             },
             onAddFromNotification = { rawText ->
                 val saved = db.parseAndSave(rawText, source = "Test")
                 if (saved != null) {
                     showAddDialog = false
+                    if (settings.isCaptureAlertsEnabled()) {
+                        CaptureNotifier.showCaptured(context, saved)
+                    }
                     Toast.makeText(
                         context,
                         "Saved ${formatInr(saved.amount)} (${saved.merchant}) → ${saved.category.displayName}",
@@ -312,17 +474,27 @@ fun MainScreen(db: ExpenseDatabase) {
 @Composable
 private fun HomeTab(
     expenses: List<Expense>,
+    selectedYear: Int,
+    selectedMonth: Int,
+    isCurrentMonth: Boolean,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
     notifEnabled: Boolean,
     onEnableAccess: () -> Unit,
     onExpenseClick: (Expense) -> Unit,
     onSeeAll: () -> Unit
 ) {
-    val monthExpenses = remember(expenses) { expenses.filter { isCurrentMonth(it.timestampMillis) } }
+    val monthExpenses = remember(expenses, selectedYear, selectedMonth) {
+        expenses.filter { isInMonth(it.timestampMillis, selectedYear, selectedMonth) }
+    }
     val totalSpent = remember(monthExpenses) {
         monthExpenses.filter { it.type == TransactionType.DEBIT }.sumOf { it.amount }
     }
     val totalReceived = remember(monthExpenses) {
         monthExpenses.filter { it.type == TransactionType.CREDIT }.sumOf { it.amount }
+    }
+    val todaySpent = remember(expenses) {
+        expenses.filter { it.type == TransactionType.DEBIT && isToday(it.timestampMillis) }.sumOf { it.amount }
     }
     val categoryTotals = remember(monthExpenses) {
         monthExpenses
@@ -366,7 +538,7 @@ private fun HomeTab(
                             )
                         }
                         Text(
-                            text = "Allow notification access so this app can automatically log Google Pay, PhonePe, Paytm, and bank alerts offline on your phone.",
+                            text = "Allow notification access so this app automatically logs Google Pay, PhonePe, Paytm, and bank alerts offline on your phone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -404,7 +576,7 @@ private fun HomeTab(
             }
         }
 
-        // Monthly Summary Card
+        // Monthly Summary Card with Month Switcher
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -414,20 +586,48 @@ private fun HomeTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Spent this month",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = formatInr(totalSpent),
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    // Month Switcher Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(onClick = onPrevMonth, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous month")
+                        }
+                        Text(
+                            text = formatMonthYear(selectedYear, selectedMonth),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = onNextMonth,
+                            enabled = !isCurrentMonth,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Next month")
+                        }
+                    }
+
+                    Column {
+                        Text(
+                            text = if (isCurrentMonth) "Spent this month" else "Total spent",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = formatInr(totalSpent),
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -444,6 +644,20 @@ private fun HomeTab(
                                 color = Color(0xFF059669),
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                        if (isCurrentMonth) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "Today",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    formatInr(todaySpent),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
@@ -514,7 +728,7 @@ private fun HomeTab(
             }
         }
 
-        // Recent Expenses Header
+        // Month Expenses Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -522,7 +736,7 @@ private fun HomeTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Recent Expenses",
+                    if (isCurrentMonth) "Recent Expenses" else "Expenses",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -534,7 +748,7 @@ private fun HomeTab(
             }
         }
 
-        if (expenses.isEmpty()) {
+        if (monthExpenses.isEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -548,12 +762,16 @@ private fun HomeTab(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            "No expenses yet",
+                            if (isCurrentMonth) "No expenses yet" else "No expenses in this month",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            "Make a GPay payment with Auto-Track on, or tap + to add/test a notification.",
+                            if (isCurrentMonth) {
+                                "Make a GPay payment with Auto-Track on, or tap + to add/test a notification."
+                            } else {
+                                "Use the arrows above to switch months."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -561,7 +779,7 @@ private fun HomeTab(
                 }
             }
         } else {
-            items(expenses.take(8), key = { it.id }) { expense ->
+            items(monthExpenses.take(8), key = { it.id }) { expense ->
                 ExpenseRow(expense = expense, onClick = { onExpenseClick(expense) })
             }
         }
@@ -656,10 +874,6 @@ private fun HistoryTab(
 @Composable
 private fun RulesTab(
     rules: List<CategoryRule>,
-    listenAllApps: Boolean,
-    notifEnabled: Boolean,
-    onToggleListenAll: (Boolean) -> Unit,
-    onEnableAccess: () -> Unit,
     onAddRule: (String, ExpenseCategory) -> Unit,
     onDeleteRule: (CategoryRule) -> Unit
 ) {
@@ -672,48 +886,6 @@ private fun RulesTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Settings Card
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Also capture bank & SMS alerts",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                "Catches UPI debit/credit alerts from any bank app or Messages",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(checked = listenAllApps, onCheckedChange = onToggleListenAll)
-                    }
-                    OutlinedButton(
-                        onClick = onEnableAccess,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (notifEnabled) "Manage Notification Access" else "Enable Notification Access")
-                    }
-                }
-            }
-        }
-
-        // Add Rule Card
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -842,6 +1014,202 @@ private fun RulesTab(
 }
 
 @Composable
+private fun SettingsTab(
+    themeMode: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
+    notifEnabled: Boolean,
+    onManageNotifAccess: () -> Unit,
+    listenAllApps: Boolean,
+    onToggleListenAll: (Boolean) -> Unit,
+    captureAlertsEnabled: Boolean,
+    onToggleCaptureAlerts: (Boolean) -> Unit,
+    appLockEnabled: Boolean,
+    onToggleAppLock: (Boolean) -> Unit,
+    onExportCsv: () -> Unit,
+    onRefreshWidget: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Appearance
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Appearance",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = themeMode == mode,
+                                onClick = { onThemeChange(mode) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Auto-Tracking
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        "Auto-Tracking",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    SettingSwitchRow(
+                        title = "Also capture bank & SMS alerts",
+                        subtitle = "Catches UPI debit/credit alerts from any bank app or Messages",
+                        checked = listenAllApps,
+                        onCheckedChange = onToggleListenAll
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    SettingSwitchRow(
+                        title = "Instant capture notification",
+                        subtitle = "Shows a quiet alert after logging so you can fix a category in 1 tap",
+                        checked = captureAlertsEnabled,
+                        onCheckedChange = onToggleCaptureAlerts
+                    )
+                    OutlinedButton(
+                        onClick = onManageNotifAccess,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (notifEnabled) "Manage Notification Access" else "Enable Notification Access")
+                    }
+                }
+            }
+        }
+
+        // Security
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Security",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    SettingSwitchRow(
+                        title = "App Lock (Fingerprint / PIN)",
+                        subtitle = "Require fingerprint, face, or screen lock when opening the app",
+                        checked = appLockEnabled,
+                        onCheckedChange = onToggleAppLock
+                    )
+                }
+            }
+        }
+
+        // Data & Widget
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Data & Home Widget",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "To add the widget: long-press your home screen → Widgets → GPay Auto Tracker.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onRefreshWidget,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Refresh Widget")
+                        }
+                        Button(
+                            onClick = onExportCsv,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Export CSV")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "GPay Auto Tracker v1.1.0 · Private & offline",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
 private fun ExpenseRow(
     expense: Expense,
     onClick: () -> Unit
@@ -918,7 +1286,7 @@ private fun AddExpenseDialog(
     onAddManual: (Double, String, TransactionType, ExpenseCategory) -> Unit,
     onAddFromNotification: (String) -> Unit
 ) {
-    var mode by remember { mutableIntStateOf(0) } // 0 = Paste Notification, 1 = Manual
+    var mode by remember { mutableIntStateOf(0) }
     var notifText by remember { mutableStateOf("") }
     var amountStr by remember { mutableStateOf("") }
     var merchant by remember { mutableStateOf("") }

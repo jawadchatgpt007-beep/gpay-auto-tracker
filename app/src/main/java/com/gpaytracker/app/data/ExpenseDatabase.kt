@@ -4,17 +4,21 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.gpaytracker.app.parser.DuplicateMatcher
 import com.gpaytracker.app.parser.ExpenseParser
+import com.gpaytracker.app.widget.ExpenseWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 class ExpenseDatabase private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    private val appContext = context.applicationContext
 
     private val _expenses = MutableStateFlow<List<Expense>>(emptyList())
     val expenses: StateFlow<List<Expense>> = _expenses.asStateFlow()
@@ -156,18 +160,25 @@ class ExpenseDatabase private constructor(context: Context) :
     }
 
     /**
-     * Inserts a new expense. When [deduplicate] is true, ignores duplicates with the same
-     * amount and direction posted within the last 90 seconds (common when both GPay and your
-     * bank notify for the same UPI payment).
+     * Inserts a new expense. Uses [DuplicateMatcher] to avoid merging back-to-back
+     * identical payments from the same app while still filtering cross-source duplicates
+     * (e.g., GPay + bank SMS arriving within 90s).
      */
     fun addExpense(expense: Expense, deduplicate: Boolean = true): Long {
-        synchronized(lock) {
+        val rowId = synchronized(lock) {
             if (deduplicate) {
-                val windowStart = expense.timestampMillis - 90_000L
-                val windowEnd = expense.timestampMillis + 90_000L
-                val existing = readableDatabase.query(
+                val windowStart = expense.timestampMillis - DuplicateMatcher.CROSS_SOURCE_WINDOW_MS
+                val windowEnd = expense.timestampMillis + DuplicateMatcher.CROSS_SOURCE_WINDOW_MS
+                val incoming = DuplicateMatcher.Candidate(
+                    amount = expense.amount,
+                    type = expense.type,
+                    source = expense.source,
+                    rawText = expense.rawText,
+                    timestampMillis = expense.timestampMillis
+                )
+                val isDup = readableDatabase.query(
                     TABLE_EXPENSES,
-                    arrayOf("id", "amount"),
+                    arrayOf("amount", "type", "source", "raw_text", "timestamp_millis"),
                     "type = ? AND timestamp_millis BETWEEN ? AND ?",
                     arrayOf(expense.type.name, windowStart.toString(), windowEnd.toString()),
                     null,
@@ -176,15 +187,25 @@ class ExpenseDatabase private constructor(context: Context) :
                 ).use { cursor ->
                     var found = false
                     while (cursor.moveToNext()) {
-                        val amt = cursor.getDouble(1)
-                        if (abs(amt - expense.amount) < 0.01) {
+                        val existing = DuplicateMatcher.Candidate(
+                            amount = cursor.getDouble(0),
+                            type = if (cursor.getString(1) == TransactionType.CREDIT.name) {
+                                TransactionType.CREDIT
+                            } else {
+                                TransactionType.DEBIT
+                            },
+                            source = cursor.getString(2),
+                            rawText = cursor.getString(3),
+                            timestampMillis = cursor.getLong(4)
+                        )
+                        if (DuplicateMatcher.isDuplicate(incoming, existing)) {
                             found = true
                             break
                         }
                     }
                     found
                 }
-                if (existing) return -1L
+                if (isDup) return -1L
             }
 
             val values = ContentValues().apply {
@@ -196,10 +217,15 @@ class ExpenseDatabase private constructor(context: Context) :
                 put("raw_text", expense.rawText)
                 put("timestamp_millis", expense.timestampMillis)
             }
-            val rowId = writableDatabase.insert(TABLE_EXPENSES, null, values)
+            val id = writableDatabase.insert(TABLE_EXPENSES, null, values)
             _expenses.value = loadExpensesLocked()
-            return rowId
+            id
         }
+
+        if (rowId > 0L) {
+            ExpenseWidgetProvider.refreshAll(appContext)
+        }
+        return rowId
     }
 
     fun updateExpenseCategory(id: Long, newCategory: ExpenseCategory) {
@@ -210,6 +236,7 @@ class ExpenseDatabase private constructor(context: Context) :
             writableDatabase.update(TABLE_EXPENSES, values, "id = ?", arrayOf(id.toString()))
             _expenses.value = loadExpensesLocked()
         }
+        ExpenseWidgetProvider.refreshAll(appContext)
     }
 
     fun deleteExpense(id: Long) {
@@ -217,17 +244,14 @@ class ExpenseDatabase private constructor(context: Context) :
             writableDatabase.delete(TABLE_EXPENSES, "id = ?", arrayOf(id.toString()))
             _expenses.value = loadExpensesLocked()
         }
+        ExpenseWidgetProvider.refreshAll(appContext)
     }
 
-    /**
-     * Adds or updates a keyword rule and re-categorizes existing matching debit expenses.
-     * Returns the number of existing expenses updated.
-     */
     fun addRuleAndRetag(keyword: String, category: ExpenseCategory): Int {
         val clean = keyword.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return 0
 
-        synchronized(lock) {
+        val count = synchronized(lock) {
             val values = ContentValues().apply {
                 put("keyword", clean)
                 put("category", category.name)
@@ -257,8 +281,9 @@ class ExpenseDatabase private constructor(context: Context) :
 
             _rules.value = updatedRules
             _expenses.value = loadExpensesLocked()
-            return updatedCount
+            updatedCount
         }
+        return count
     }
 
     fun deleteRule(id: Long) {
@@ -282,6 +307,30 @@ class ExpenseDatabase private constructor(context: Context) :
         )
         val rowId = addExpense(expense, deduplicate = true)
         return if (rowId > 0L) expense.copy(id = rowId) else null
+    }
+
+    /** Returns (todaySpent, currentMonthSpent) for debit transactions. */
+    fun getWidgetTotals(): Pair<Double, Double> {
+        val list = synchronized(lock) { loadExpensesLocked() }
+        val now = Calendar.getInstance()
+        val curYear = now.get(Calendar.YEAR)
+        val curMonth = now.get(Calendar.MONTH)
+        val curDay = now.get(Calendar.DAY_OF_YEAR)
+
+        var today = 0.0
+        var month = 0.0
+        val cal = Calendar.getInstance()
+        for (e in list) {
+            if (e.type != TransactionType.DEBIT) continue
+            cal.timeInMillis = e.timestampMillis
+            if (cal.get(Calendar.YEAR) == curYear && cal.get(Calendar.MONTH) == curMonth) {
+                month += e.amount
+                if (cal.get(Calendar.DAY_OF_YEAR) == curDay) {
+                    today += e.amount
+                }
+            }
+        }
+        return today to month
     }
 
     fun exportCsv(): String {

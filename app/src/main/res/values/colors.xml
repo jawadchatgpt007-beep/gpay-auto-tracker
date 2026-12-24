@@ -1,0 +1,8 @@
+<resources>
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_stroke">#E2E8F0</color>
+    <color name="widget_title">#0F766E</color>
+    <color name="widget_label">#64748B</color>
+    <color name="widget_value">#0F172A</color>
+    <color name="widget_divider">#E2E8F0</color>
+</resources>

@@ -6,6 +6,7 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.gpaytracker.app.data.AppSettings
 import com.gpaytracker.app.data.ExpenseDatabase
 
 class UpiNotificationListener : NotificationListenerService() {
@@ -15,8 +16,8 @@ class UpiNotificationListener : NotificationListenerService() {
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val listenAllApps = prefs.getBoolean(KEY_LISTEN_ALL_APPS, true)
+        val settings = AppSettings.getInstance(applicationContext)
+        val listenAllApps = settings.isListenAllApps()
         val sourceLabel = SUPPORTED_PACKAGES[pkg]
 
         if (sourceLabel == null && !listenAllApps) return
@@ -40,11 +41,15 @@ class UpiNotificationListener : NotificationListenerService() {
 
         val label = sourceLabel ?: guessSourceLabel(pkg, title)
         val db = ExpenseDatabase.getInstance(applicationContext)
-        db.parseAndSave(
+        val saved = db.parseAndSave(
             rawText = combined,
             source = label,
             timestampMillis = sbn.postTime
         )
+
+        if (saved != null && settings.isCaptureAlertsEnabled()) {
+            CaptureNotifier.showCaptured(applicationContext, saved)
+        }
     }
 
     private fun looksLikePaymentNotification(text: String): Boolean {
@@ -65,9 +70,6 @@ class UpiNotificationListener : NotificationListenerService() {
     }
 
     companion object {
-        const val PREFS_NAME = "tracker_prefs"
-        const val KEY_LISTEN_ALL_APPS = "listen_all_apps"
-
         val SUPPORTED_PACKAGES: Map<String, String> = mapOf(
             "com.google.android.apps.nbu.paisa.user" to "GPay",
             "com.phonepe.app" to "PhonePe",
