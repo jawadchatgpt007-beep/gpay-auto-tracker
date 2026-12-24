@@ -15,7 +15,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.gpaytracker.app.data.AppSettings
 import com.gpaytracker.app.data.ExpenseDatabase
 import com.gpaytracker.app.service.CaptureNotifier
+import com.gpaytracker.app.service.QuickAddNotificationHelper
 import com.gpaytracker.app.ui.BiometricHelper
+import com.gpaytracker.app.ui.DisplayRefreshHelper
 import com.gpaytracker.app.ui.LockScreen
 import com.gpaytracker.app.ui.MainScreen
 import com.gpaytracker.app.ui.TrackerTheme
@@ -31,10 +33,12 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DisplayRefreshHelper.enableMaxRefreshRate(this)
         CaptureNotifier.ensureChannel(applicationContext)
 
         val db = ExpenseDatabase.getInstance(applicationContext)
         val settings = AppSettings.getInstance(applicationContext)
+        QuickAddNotificationHelper.sync(applicationContext, settings.isQuickAddShortcutEnabled())
 
         pendingExpenseId = extractExpenseId(intent)
 

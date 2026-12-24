@@ -40,5 +40,6 @@ class NotificationSourceFilterTest {
     fun blocksPersonalChatStyleSmsText() {
         assertFalse(NotificationSourceFilter.looksLikeBankOrUpiAlert("I sent ₹500 to you bro"))
         assertTrue(NotificationSourceFilter.looksLikeBankOrUpiAlert("Rs.500.00 debited from A/c XX4821 via UPI"))
+        assertTrue(NotificationSourceFilter.looksLikeBankOrUpiAlert("Rs500 debited from A/c XX4821 UTR 998877"))
     }
 }

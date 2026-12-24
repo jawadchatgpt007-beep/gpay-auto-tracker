@@ -34,6 +34,9 @@ class AppSettings private constructor(context: Context) {
     private val _appLockEnabled = MutableStateFlow(prefs.getBoolean(KEY_APP_LOCK, false))
     val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
 
+    private val _quickAddShortcutEnabled = MutableStateFlow(prefs.getBoolean(KEY_QUICK_ADD_SHORTCUT, true))
+    val quickAddShortcutEnabled: StateFlow<Boolean> = _quickAddShortcutEnabled.asStateFlow()
+
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _themeMode.value = mode
@@ -54,8 +57,14 @@ class AppSettings private constructor(context: Context) {
         _appLockEnabled.value = enabled
     }
 
+    fun setQuickAddShortcutEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_QUICK_ADD_SHORTCUT, enabled).apply()
+        _quickAddShortcutEnabled.value = enabled
+    }
+
     fun isListenAllApps(): Boolean = prefs.getBoolean(KEY_LISTEN_ALL_APPS, true)
     fun isCaptureAlertsEnabled(): Boolean = prefs.getBoolean(KEY_CAPTURE_ALERTS, true)
+    fun isQuickAddShortcutEnabled(): Boolean = prefs.getBoolean(KEY_QUICK_ADD_SHORTCUT, true)
 
     companion object {
         const val PREFS_NAME = "tracker_prefs"
@@ -63,6 +72,7 @@ class AppSettings private constructor(context: Context) {
         const val KEY_LISTEN_ALL_APPS = "listen_all_apps"
         const val KEY_CAPTURE_ALERTS = "capture_alerts_enabled"
         const val KEY_APP_LOCK = "app_lock_enabled"
+        const val KEY_QUICK_ADD_SHORTCUT = "quick_add_shortcut_enabled"
 
         @Volatile
         private var INSTANCE: AppSettings? = null

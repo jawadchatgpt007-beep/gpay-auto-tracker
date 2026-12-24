@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -108,6 +108,7 @@ import com.gpaytracker.app.data.ThemeMode
 import com.gpaytracker.app.data.TransactionType
 import com.gpaytracker.app.parser.ExpenseParser
 import com.gpaytracker.app.service.CaptureNotifier
+import com.gpaytracker.app.service.QuickAddNotificationHelper
 import com.gpaytracker.app.service.UpiNotificationListener
 import com.gpaytracker.app.widget.ExpenseWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -164,6 +165,7 @@ fun MainScreen(
     val listenAllApps by settings.listenAllApps.collectAsState()
     val captureAlertsEnabled by settings.captureAlertsEnabled.collectAsState()
     val appLockEnabled by settings.appLockEnabled.collectAsState()
+    val quickAddShortcutEnabled by settings.quickAddShortcutEnabled.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var notifEnabled by remember { mutableStateOf(UpiNotificationListener.isNotificationAccessEnabled(context)) }
@@ -177,13 +179,16 @@ fun MainScreen(
     var selectedYear by remember { mutableIntStateOf(currentYear) }
     var selectedMonth by remember { mutableIntStateOf(currentMonth) }
 
-    // Permission launcher for Android 13+ category pop-up notifications
+    // Permission launcher for Android 13+ category pop-up & Quick Add shortcut notifications
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             settings.setCaptureAlertsEnabled(true)
-            Toast.makeText(context, "Instant category pop-ups enabled", Toast.LENGTH_SHORT).show()
+            if (settings.isQuickAddShortcutEnabled()) {
+                QuickAddNotificationHelper.show(context)
+            }
+            Toast.makeText(context, "Notifications enabled", Toast.LENGTH_SHORT).show()
         } else {
             settings.setCaptureAlertsEnabled(false)
             Toast.makeText(context, "Notification permission denied", Toast.LENGTH_SHORT).show()
@@ -364,6 +369,23 @@ fun MainScreen(
                             }
                         }
                         settings.setCaptureAlertsEnabled(enabled)
+                    },
+                    quickAddShortcutEnabled = quickAddShortcutEnabled,
+                    onToggleQuickAddShortcut = { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                settings.setQuickAddShortcutEnabled(true)
+                                onLeavingForSystemUi()
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                return@SettingsTab
+                            }
+                        }
+                        settings.setQuickAddShortcutEnabled(enabled)
+                        QuickAddNotificationHelper.sync(context, enabled)
                     },
                     appLockEnabled = appLockEnabled,
                     onToggleAppLock = { enabled ->
@@ -1302,7 +1324,7 @@ private fun SettingsTab(
 
         item {
             Text(
-                text = "Expense v1.3.0 · Private & offline",
+                text = "Expense v1.4.0 · Private & offline · 120Hz",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)

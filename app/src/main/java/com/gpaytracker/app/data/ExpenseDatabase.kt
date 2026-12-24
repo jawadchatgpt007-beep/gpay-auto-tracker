@@ -466,7 +466,7 @@ class ExpenseDatabase private constructor(context: Context) :
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val sb = StringBuilder()
         sb.appendLine("Date,Merchant,Type,Amount,Category,Source,Note")
-        val snapshot = _expenses.value
+        val snapshot = synchronized(lock) { loadExpensesLocked() }
         for (e in snapshot) {
             val date = df.format(Date(e.timestampMillis))
             val noteText = e.note.ifBlank { e.rawText.replace('\n', ' ') }

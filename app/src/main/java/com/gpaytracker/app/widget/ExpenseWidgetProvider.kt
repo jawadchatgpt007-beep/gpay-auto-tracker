@@ -26,12 +26,16 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
 
     companion object {
         fun refreshAll(context: Context) {
-            val manager = AppWidgetManager.getInstance(context)
-            val component = ComponentName(context, ExpenseWidgetProvider::class.java)
-            val ids = manager.getAppWidgetIds(component)
-            if (ids.isEmpty()) return
-            for (id in ids) {
-                updateWidget(context, manager, id)
+            try {
+                val manager = AppWidgetManager.getInstance(context) ?: return
+                val component = ComponentName(context, ExpenseWidgetProvider::class.java)
+                val ids = manager.getAppWidgetIds(component)
+                if (ids.isNullOrEmpty()) return
+                for (id in ids) {
+                    updateWidget(context, manager, id)
+                }
+            } catch (_: Exception) {
+                // Ignore safely if launcher/widget service is temporarily unavailable.
             }
         }
 

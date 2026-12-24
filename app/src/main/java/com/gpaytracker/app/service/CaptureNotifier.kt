@@ -79,7 +79,7 @@ object CaptureNotifier {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_rupee)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -102,9 +102,10 @@ object CaptureNotifier {
                     putExtra(CategoryActionReceiver.EXTRA_CATEGORY_NAME, cat.name)
                     putExtra(CategoryActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
                 }
+                val actionRequestCode = (notificationId * 31) + idx + 1
                 val actionPendingIntent = PendingIntent.getBroadcast(
                     context,
-                    notificationId * 10 + idx + 1,
+                    actionRequestCode,
                     actionIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )

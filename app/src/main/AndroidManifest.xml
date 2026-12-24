@@ -34,6 +34,29 @@
             </intent-filter>
         </service>
 
+        <!-- Minimal Amount + Category overlay for Lock Screen & Quick Bar -->
+        <activity
+            android:name=".ui.QuickAddActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:showOnLockScreen="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Expense.QuickAdd"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
+        <!-- Quick Settings Bar Tile ("Add Expense") -->
+        <service
+            android:name=".service.QuickAddTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_quick_add"
+            android:label="@string/quick_add_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Handles 1-tap Food/Grocery/Dress buttons from the expense pop-up -->
         <receiver
             android:name=".service.CategoryActionReceiver"

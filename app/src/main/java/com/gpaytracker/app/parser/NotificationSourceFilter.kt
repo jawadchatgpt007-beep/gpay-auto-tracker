@@ -107,16 +107,19 @@ object NotificationSourceFilter {
         return null
     }
 
+    private val currencyRegex = Regex("""(?:₹|rs\.?|inr)\s*\d""", RegexOption.IGNORE_CASE)
+
     /**
      * Extra content guard for SMS messages (since SMS can contain personal texts too):
      * requires currency + bank/UPI wording.
      */
     fun looksLikeBankOrUpiAlert(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
-        val hasCurrency = lower.contains("₹") || lower.contains("rs.") || lower.contains("rs ") || lower.contains("inr ")
+        val hasCurrency = currencyRegex.containsMatchIn(text)
         val hasBankWord = lower.contains("debited") || lower.contains("credited") ||
             lower.contains("a/c") || lower.contains("acct") || lower.contains("upi") ||
-            lower.contains("vpa") || lower.contains("avl bal") || lower.contains("ref no")
+            lower.contains("vpa") || lower.contains("avl bal") || lower.contains("ref no") ||
+            lower.contains("utr")
         return hasCurrency && hasBankWord
     }
 }

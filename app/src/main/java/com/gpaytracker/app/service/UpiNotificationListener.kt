@@ -24,13 +24,19 @@ class UpiNotificationListener : NotificationListenerService() {
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
 
+        val notification = sbn.notification ?: return
+        // Skip Android group summary notifications ("2 new messages") and ongoing service alerts.
+        val flags = notification.flags
+        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+
         val settings = AppSettings.getInstance(applicationContext)
         val allowed = NotificationSourceFilter.classify(
             packageName = pkg,
             includeBankAndSms = settings.isListenAllApps()
         ) ?: return
 
-        val extras = sbn.notification?.extras ?: return
+        val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
@@ -75,8 +81,11 @@ class UpiNotificationListener : NotificationListenerService() {
                 context.contentResolver,
                 "enabled_notification_listeners"
             ) ?: return false
-            val componentName = ComponentName(context, UpiNotificationListener::class.java).flattenToString()
-            return enabledListeners.contains(componentName)
+            val target = ComponentName(context, UpiNotificationListener::class.java)
+            return enabledListeners.split(':').any { entry ->
+                val cn = ComponentName.unflattenFromString(entry.trim())
+                cn == target
+            }
         }
     }
 }
