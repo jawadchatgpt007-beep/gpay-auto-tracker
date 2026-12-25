@@ -33,11 +33,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        DisplayRefreshHelper.enableMaxRefreshRate(this)
-        CaptureNotifier.ensureChannel(applicationContext)
-
         val db = ExpenseDatabase.getInstance(applicationContext)
         val settings = AppSettings.getInstance(applicationContext)
+        DisplayRefreshHelper.applyRefreshRate(this, settings.isHighRefreshRateEnabled())
+        CaptureNotifier.ensureChannel(applicationContext)
         QuickAddNotificationHelper.sync(applicationContext, settings.isQuickAddShortcutEnabled())
 
         pendingExpenseId = extractExpenseId(intent)
@@ -55,7 +54,7 @@ class MainActivity : FragmentActivity() {
             }
             if (event == Lifecycle.Event.ON_RESUME) {
                 skipNextLock = false
-                DisplayRefreshHelper.enableMaxRefreshRate(this)
+                DisplayRefreshHelper.applyRefreshRate(this, settings.isHighRefreshRateEnabled())
             }
         })
 

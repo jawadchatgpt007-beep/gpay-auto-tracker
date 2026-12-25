@@ -72,8 +72,11 @@ class QuickAddActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val db = ExpenseDatabase.getInstance(applicationContext)
+        val settings = AppSettings.getInstance(applicationContext)
+
         // Allow launching directly over the lock screen for instant entry
-        DisplayRefreshHelper.enableMaxRefreshRate(this)
+        DisplayRefreshHelper.applyRefreshRate(this, settings.isHighRefreshRateEnabled())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -85,14 +88,13 @@ class QuickAddActivity : ComponentActivity() {
             )
         }
 
-        val db = ExpenseDatabase.getInstance(applicationContext)
-        val settings = AppSettings.getInstance(applicationContext)
-
         setContent {
             val themeMode by settings.themeMode.collectAsState()
+            val defaultCategory by settings.defaultQuickAddCategory.collectAsState()
             TrackerTheme(themeMode = themeMode) {
                 QuickAddSheet(
                     db = db,
+                    initialCategory = defaultCategory,
                     onClose = { finish() }
                 )
             }
@@ -103,6 +105,7 @@ class QuickAddActivity : ComponentActivity() {
 @Composable
 private fun QuickAddSheet(
     db: ExpenseDatabase,
+    initialCategory: ExpenseCategory,
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -110,7 +113,7 @@ private fun QuickAddSheet(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var amountStr by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(ExpenseCategory.FOOD) }
+    var category by remember(initialCategory) { mutableStateOf(initialCategory) }
     var isSaving by remember { mutableStateOf(false) }
 
     val amountPaise = remember(amountStr) { MoneyUtils.parseToPaise(amountStr) }

@@ -180,6 +180,14 @@ class ExpenseDatabase private constructor(context: Context) :
         exportCsv()
     }
 
+    suspend fun importCsvAsync(csvContent: String): Int = withContext(Dispatchers.IO) {
+        importCsv(csvContent)
+    }
+
+    suspend fun clearAllExpensesAsync() = withContext(Dispatchers.IO) {
+        clearAllExpenses()
+    }
+
     // --- Synchronous DB operations (call from background threads) ---
 
     fun refreshAll() {
@@ -465,7 +473,7 @@ class ExpenseDatabase private constructor(context: Context) :
     fun exportCsv(): String {
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val sb = StringBuilder()
-        sb.appendLine("Date,Merchant,Type,Amount,Category,Source,Note")
+        sb.appendLine(CsvUtils.HEADER)
         val snapshot = synchronized(lock) { loadExpensesLocked() }
         for (e in snapshot) {
             val date = df.format(Date(e.timestampMillis))
@@ -479,9 +487,62 @@ class ExpenseDatabase private constructor(context: Context) :
                 e.source,
                 noteText
             )
-            sb.appendLine(fields.joinToString(",") { "\"${it.replace("\"", "\"\"")}\"" })
+            sb.appendLine(fields.joinToString(",") { CsvUtils.escapeField(it) })
         }
         return sb.toString()
+    }
+
+    /**
+     * Restores expenses from a CSV backup while skipping exact duplicates already stored.
+     * Returns the number of newly inserted rows.
+     */
+    fun importCsv(csvContent: String): Int {
+        val parsed = CsvUtils.parseExpenses(csvContent)
+        if (parsed.isEmpty()) return 0
+
+        val inserted = synchronized(lock) {
+            val existingKeys = loadExpensesLocked().mapTo(HashSet()) {
+                "${it.timestampMillis}|${it.amountPaise}|${it.type.name}|${it.merchant}"
+            }
+            var count = 0
+            writableDatabase.beginTransaction()
+            try {
+                for (exp in parsed) {
+                    val key = "${exp.timestampMillis}|${exp.amountPaise}|${exp.type.name}|${exp.merchant}"
+                    if (!existingKeys.add(key)) continue
+                    val values = ContentValues().apply {
+                        put("amount_paise", exp.amountPaise)
+                        put("merchant", exp.merchant)
+                        put("category", exp.category.name)
+                        put("type", exp.type.name)
+                        put("source", exp.source)
+                        put("raw_text", exp.rawText)
+                        put("timestamp_millis", exp.timestampMillis)
+                        put("note", exp.note)
+                    }
+                    if (writableDatabase.insert(TABLE_EXPENSES, null, values) > 0L) {
+                        count++
+                    }
+                }
+                writableDatabase.setTransactionSuccessful()
+            } finally {
+                writableDatabase.endTransaction()
+            }
+            _expenses.value = loadExpensesLocked()
+            count
+        }
+        if (inserted > 0) {
+            ExpenseWidgetProvider.refreshAll(appContext)
+        }
+        return inserted
+    }
+
+    fun clearAllExpenses() {
+        synchronized(lock) {
+            writableDatabase.delete(TABLE_EXPENSES, null, null)
+            _expenses.value = emptyList()
+        }
+        ExpenseWidgetProvider.refreshAll(appContext)
     }
 
     companion object {

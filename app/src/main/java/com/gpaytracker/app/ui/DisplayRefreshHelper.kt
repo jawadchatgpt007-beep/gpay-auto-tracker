@@ -5,17 +5,30 @@ import android.os.Build
 import android.view.Display
 
 /**
- * Requests the highest available display refresh rate (e.g. 120Hz / 90Hz) at the
- * display's native resolution so scrolling and animations feel silky smooth.
+ * Controls the display refresh rate preference:
+ * - enabled = true: requests highest available refresh rate (e.g. 120Hz / 90Hz) at native resolution.
+ * - enabled = false: resets to system default / battery-saving mode.
  */
 object DisplayRefreshHelper {
 
-    fun enableMaxRefreshRate(activity: Activity) {
+    fun enableMaxRefreshRate(activity: Activity) = applyRefreshRate(activity, enabled = true)
+
+    fun applyRefreshRate(activity: Activity, enabled: Boolean) {
         val window = activity.window ?: return
         val decor = window.decorView
 
         fun applyMode() {
             try {
+                val params = window.attributes
+                if (!enabled) {
+                    if (params.preferredDisplayModeId != 0 || params.preferredRefreshRate != 0f) {
+                        params.preferredDisplayModeId = 0
+                        params.preferredRefreshRate = 0f
+                        window.attributes = params
+                    }
+                    return
+                }
+
                 val display: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     activity.display
                 } else {
@@ -33,7 +46,6 @@ object DisplayRefreshHelper {
                     ?: display.supportedModes.maxByOrNull { it.refreshRate }
                     ?: return
 
-                val params = window.attributes
                 var changed = false
                 if (params.preferredDisplayModeId != bestMode.modeId) {
                     params.preferredDisplayModeId = bestMode.modeId

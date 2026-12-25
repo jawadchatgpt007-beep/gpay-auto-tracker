@@ -9,6 +9,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.gpaytracker.app.MainActivity
 import com.gpaytracker.app.R
+import com.gpaytracker.app.data.AppSettings
 import com.gpaytracker.app.data.ExpenseDatabase
 import com.gpaytracker.app.data.MoneyUtils
 
@@ -48,12 +49,22 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             appWidgetId: Int
         ) {
-            val db = ExpenseDatabase.getInstance(context)
-            val (todayPaise, monthPaise) = db.getWidgetTotalsPaise()
+            val privacyMode = AppSettings.getInstance(context).isPrivacyModeEnabled()
+            val todayText: String
+            val monthText: String
+            if (privacyMode) {
+                todayText = "₹••••"
+                monthText = "₹••••"
+            } else {
+                val db = ExpenseDatabase.getInstance(context)
+                val (todayPaise, monthPaise) = db.getWidgetTotalsPaise()
+                todayText = MoneyUtils.formatInr(todayPaise)
+                monthText = MoneyUtils.formatInr(monthPaise)
+            }
 
             val views = RemoteViews(context.packageName, R.layout.widget_expense_summary).apply {
-                setTextViewText(R.id.widget_today_value, MoneyUtils.formatInr(todayPaise))
-                setTextViewText(R.id.widget_month_value, MoneyUtils.formatInr(monthPaise))
+                setTextViewText(R.id.widget_today_value, todayText)
+                setTextViewText(R.id.widget_month_value, monthText)
 
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
