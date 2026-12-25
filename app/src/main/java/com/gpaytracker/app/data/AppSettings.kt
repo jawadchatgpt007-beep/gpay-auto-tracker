@@ -38,8 +38,10 @@ class AppSettings private constructor(context: Context) {
     val quickAddShortcutEnabled: StateFlow<Boolean> = _quickAddShortcutEnabled.asStateFlow()
 
     private val _defaultQuickAddCategory = MutableStateFlow(
-        ExpenseCategory.fromName(prefs.getString(KEY_DEFAULT_QUICK_ADD_CATEGORY, ExpenseCategory.FOOD.name))
-            .let { if (it == ExpenseCategory.INCOME) ExpenseCategory.FOOD else it }
+        ExpenseCategory.fromName(
+            prefs.getString(KEY_DEFAULT_QUICK_ADD_CATEGORY, ExpenseCategory.FOOD.name)
+                ?: ExpenseCategory.FOOD.name
+        ).let { if (it == ExpenseCategory.INCOME) ExpenseCategory.FOOD else it }
     )
     val defaultQuickAddCategory: StateFlow<ExpenseCategory> = _defaultQuickAddCategory.asStateFlow()
 
